@@ -146,7 +146,7 @@ Reverse geocoding is also supported, including the ability to "seed" the result 
 
 Requires [tox](http://tox.readthedocs.io/en/latest/install.html).
 
-```
+```sh
 sudo tox
 ```
 
@@ -164,6 +164,14 @@ $(py34) python example/app.py
 I highly recommend tox, having never used it before this project. Please file an issue or contact @alpha-beta-soup if you have issues setting anything up.
 
 Any issue, pull request, feature request, or general comment is more than welcome. I really lke Github issues as a method of organisation.
+
+### Releasing
+
+Pushing dist to PyPi
+
+```sh
+twine upload dist/*
+```
 
 # Acknowledgements
 
