@@ -1,405 +1,377 @@
-"""Utility functions for ErrorGeoPy. Inteded to be private functions, their
-call signatures are not considered strictly static.
+"""Utility functions for ErrorGeoPy. Intended to be private functions; their
+call signatures are not considered stable.
+
+All distance-based computation (hulls, bounding circles, clustering) is done in
+a local azimuthal equidistant projection centred on the candidate points, so
+that distances are in metres rather than degrees. Results are transformed back
+to WGS84 (EPSG:4326) before being returned, so that output geometries carry
+geographic coordinates and remain useful via ``__geo_interface__``.
 
 .. moduleauthor Richard Law <richard.m.law@gmail.com>
 """
 
-import numpy as np
 from collections import namedtuple
-from functools import partial, wraps
-from itertools import compress
-import inspect
+from collections.abc import Sequence
+from functools import wraps
+from typing import Callable, Optional
 
-import geopy
+import numpy as np
+import shapely
+from geopy.location import Location as GeopyLocation
 from geopy.point import Point as GeopyPoint
-from shapely.geometry import Point, MultiPoint, Polygon
-from scipy.spatial import Delaunay
-from scipy.spatial.distance import pdist, squareform
-from sklearn.cluster import MeanShift, AffinityPropagation, DBSCAN, estimate_bandwidth
-from sklearn.preprocessing import Imputer, StandardScaler
-from sklearn import metrics
-from sklearn.metrics.pairwise import euclidean_distances
-import pyproj
+from pyproj import CRS, Transformer
+from rapidfuzz import fuzz, process
+from rapidfuzz.utils import default_process
+from shapely.geometry import MultiPoint, Point
+from sklearn.cluster import DBSCAN, AffinityPropagation, MeanShift, estimate_bandwidth
 
-from errorgeopy.smallestenclosingcircle import make_circle
+WGS84 = CRS.from_epsg(4326)
+
+Cluster = namedtuple("Cluster", ["label", "centroid", "location"])
+"""A single cluster of candidate locations.
+
+Attributes:
+    label (int): the id of the cluster, 0 being the largest cluster.
+    centroid (shapely.geometry.Point): the member of the cluster nearest to the
+        cluster's geometric centre, in WGS84 coordinates.
+    location (errorgeopy.location.Location): the members of the cluster.
+"""
 
 
 def check_location_type(func):
-    """Decorator for checking that the first argument of a function is an array
-    of geopy.Location objects. Raises ValueError is this condition is not met.
+    """Decorator for checking that the first positional argument after ``self``
+    is either None, a single ``geopy.location.Location``, or an iterable of
+    them. Raises ``TypeError`` if not.
     """
 
     @wraps(func)
-    def inner(*args, **kwargs):
-        if not all(map(lambda x: isinstance(x, geopy.Location), args[1])):
-            raise ValueError
+    def inner(self, locations=None, *args, **kwargs):
+        if locations is None:
+            locations = []
+        elif isinstance(locations, GeopyLocation):
+            locations = [locations]
         else:
-            return func(*args, **kwargs)
+            locations = list(locations)
+        if not all(isinstance(loc, GeopyLocation) for loc in locations):
+            raise TypeError(
+                "expected geopy.location.Location objects, got "
+                f"{[type(loc).__name__ for loc in locations]}"
+            )
+        return func(self, locations, *args, **kwargs)
 
     return inner
 
 
 def check_addresses_exist(func):
-    """Decorator for checking that the first argument of a function has an
-    addresses property
+    """Decorator for methods on objects with an ``addresses`` property: returns
+    None without calling the method if there are no addresses.
     """
 
     @wraps(func)
-    def inner(*args, **kwargs):
-        if not args[0].addresses:
+    def inner(self, *args, **kwargs):
+        if not self.addresses:
             return None
-        else:
-            return func(*args, **kwargs)
+        return func(self, *args, **kwargs)
 
     return inner
 
 
-def geopy_point_to_shapely_point(point):
-    """Converts a geopy.point.Point to a shapely.geometry.Point.
+# --------------------------------------------------------------------------- #
+# Coordinate conversion
+# --------------------------------------------------------------------------- #
 
-    Args:
-        point (geopy.point.Point)
+
+def geopy_point_to_shapely_point(point: GeopyPoint) -> Point:
+    """Converts a ``geopy.point.Point`` (latitude, longitude, altitude) to a
+    ``shapely.geometry.Point`` (x=longitude, y=latitude, z=altitude).
     """
     if not isinstance(point, GeopyPoint):
-        raise TypeError
+        raise TypeError(f"expected geopy.point.Point, got {type(point).__name__}")
     return Point(point.longitude, point.latitude, point.altitude)
 
 
-def array_geopy_points_to_shapely_points(points):
-    """Converts an array of geopy.point.Point objects to an array of
-    shapely.geometry.Point objects.
-
-    Args:
-        points (sequence of geopy.point.Point objects)
+def array_geopy_points_to_shapely_points(points) -> list:
+    """Converts a sequence of ``geopy.point.Point`` objects to a list of
+    ``shapely.geometry.Point`` objects.
     """
     return [geopy_point_to_shapely_point(p) for p in points]
 
 
-def array_geopy_points_to_xyz_tuples(points):
-    """Converts an array of geopy.point.Point objects to an array of
-    (x, y, z) tuples.
-
-    Args:
-        points (sequence of geopy.point.Point objects)
+def array_geopy_points_to_xyz_tuples(points) -> list:
+    """Converts a sequence of ``geopy.point.Point`` objects to a list of
+    (longitude, latitude, altitude) tuples.
     """
     return [geopy_point_to_shapely_point(p).coords[0] for p in points]
 
 
-def sq_norm(v):
-    return np.linalg.norm(v)**2
+def local_crs(lon: float, lat: float) -> CRS:
+    """An azimuthal equidistant projection in metres, centred on (lon, lat).
 
-
-def circumcircle(points, simplex):
-    """Computes the circumcentre and circumradius of a triangle:
-    https://en.wikipedia.org/wiki/Circumscribed_circle#Circumcircle_equations
+    Distances from the centre are exact, and distortion is negligible over the
+    scale at which geocoders disagree (metres to tens of kilometres).
     """
-    A = [points[simplex[k]] for k in range(3)]
-    M = np.asarray(
-        [[1.0] * 4] +
-        [[sq_norm(A[k]), A[k][0], A[k][1], 1.0] for k in range(3)],
-        dtype=np.float32)
-    S = np.array([
-        0.5 * np.linalg.det(M[1:, [0, 2, 3]]),
-        -0.5 * np.linalg.det(M[1:, [0, 1, 3]])
-    ])
-    a = np.linalg.det(M[1:, 1:])
-    b = np.linalg.det(M[1:, [0, 1, 2]])
-    centre, radius = S / a, np.sqrt(b / a + sq_norm(S) / a**2)
-    return centre, radius
+    return CRS.from_proj4(
+        f"+proj=aeqd +lat_0={lat} +lon_0={lon} +datum=WGS84 +units=m +no_defs"
+    )
 
 
-def get_alpha_complex(alpha, points, simplexes):
-    """Obtain the alpha shape.
+def epsg_crs(epsg: int) -> CRS:
+    """A ``pyproj.CRS`` for an EPSG code."""
+    return CRS.from_epsg(int(epsg))
 
-    Args:
-        alpha (float): the paramter for the alpha shape
-        points: data points
-        simplexes: the list of indices that define 2-simplexes in the Delaunay
-            triangulation
+
+def _transform_func(transformer: Transformer) -> Callable:
+    """Wraps a pyproj Transformer as a function over an (N, 2) coordinate
+    array, as ``shapely.transform`` expects."""
+
+    def func(coords: np.ndarray) -> np.ndarray:
+        xs, ys = transformer.transform(coords[:, 0], coords[:, 1])
+        return np.column_stack([xs, ys])
+
+    return func
+
+
+def projection_functions(target: CRS):
+    """Returns a pair of functions ``(forward, inverse)`` suitable for
+    ``shapely.transform``, projecting WGS84 to ``target`` and back.
+    Longitude/latitude axis order is always used for WGS84.
     """
-    return filter(lambda simplex: circumcircle(points, simplex)[1] < alpha,
-                  simplexes)
+    forward = Transformer.from_crs(WGS84, target, always_xy=True)
+    inverse = Transformer.from_crs(target, WGS84, always_xy=True)
+    return _transform_func(forward), _transform_func(inverse)
 
 
-def concave_hull(points, alpha, delunay_args=None):
-    """Computes the concave hull (alpha-shape) of a set of points.
+def project(geom, func):
+    """Applies a projection function to a shapely geometry (dropping any z
+    coordinate); passes None through unchanged.
     """
-    delunay_args = delunay_args or {
-        'furthest_site': False,
-        'incremental': False,
-        'qhull_options': None
-    }
-    triangulation = Delaunay(np.array(points))
-    alpha_complex = get_alpha_complex(alpha, points, triangulation.simplices)
-    X, Y = [], []
-    for s in triangulation.simplices:
-        X.append([points[s[k]][0] for k in [0, 1, 2, 0]])
-        Y.append([points[s[k]][1] for k in [0, 1, 2, 0]])
-    poly = Polygon(list(zip(X[0], Y[0])))
-    for i in range(1, len(X)):
-        poly = poly.union(Polygon(list(zip(X[i], Y[i]))))
-    return poly
+    if geom is None:
+        return None
+    return shapely.transform(geom, func, include_z=False)
 
 
-def point_nearest_point(points, point):
-    """Returns the shapely.geometry.Point in <points> that is nearest <point>.
-    """
+# --------------------------------------------------------------------------- #
+# Geometry helpers
+# --------------------------------------------------------------------------- #
+
+
+def point_nearest_point(points: Sequence[Point], point: Point) -> Point:
+    """Returns the ``shapely.geometry.Point`` in ``points`` nearest ``point``."""
     distances = [point.distance(p) for p in points]
     return points[distances.index(min(distances))]
 
 
-def cross(o, a, b):
-    """2D cross product of OA and OB vectors, i.e. z-component of their 3D cross
-    product.
+def index_of_nearest(points: Sequence[Point], point: Point) -> int:
+    """Returns the index of the member of ``points`` nearest ``point``."""
+    distances = [point.distance(p) for p in points]
+    return distances.index(min(distances))
 
-    Returns:
-        A positive value, if OAB makes a counter-clockwise turn,
-        negative for clockwise turn, and zero if the points are collinear.
+
+# --------------------------------------------------------------------------- #
+# Clustering
+# --------------------------------------------------------------------------- #
+
+
+def _xy(points) -> np.ndarray:
+    return np.array([(p.x, p.y) for p in points], dtype=float)
+
+
+def _finite(X: np.ndarray) -> bool:
+    return bool(np.all(np.isfinite(X)))
+
+
+def _build_clusters(location, location_callback, labels, projected_points):
+    """Turns an array of cluster labels into a list of ``Cluster`` tuples,
+    sorted largest first, relabelled 0..n, ignoring noise (label -1).
     """
-    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    groups = {}
+    for i, label in enumerate(labels):
+        if label == -1:
+            continue
+        groups.setdefault(int(label), []).append(i)
+    ordered = sorted(groups.values(), key=lambda idx: (-len(idx), idx[0]))
+    clusters = []
+    for new_label, members in enumerate(ordered):
+        member_pts = [projected_points[i] for i in members]
+        centre = MultiPoint(member_pts).centroid
+        central_index = members[index_of_nearest(member_pts, centre)]
+        clusters.append(
+            Cluster(
+                label=new_label,
+                centroid=geopy_point_to_shapely_point(location.points[central_index]),
+                location=location_callback([location.locations[i] for i in members]),
+            )
+        )
+    return clusters
 
 
-# https://en.wikibooks.org/wiki/Algorithm_Implementation/Geometry/Convex_hull/Monotone_chain#Python
-def convex_hull(points):
-    """Computes the convex hull of a set of 2D points.
+def dbscan(
+    location,
+    location_callback,
+    epsilon: float = 1000.0,
+    min_samples: int = 1,
+    core_only: bool = False,
+    **kwargs,
+):
+    """Clusters a ``Location``'s candidates with DBSCAN, in metres.
 
-    Takes an iterable sequence of hashable (x, y, ...) tuples representing the
-    points. Only the (x, y) pairs are used, so output is in two-dimensions.
-    Outputs a shapely.geometry.Polygon representing the convex hull, in
-    counter-clockwise order, starting from the vertex with the lexicographically
-    smallest coordinates. Implements Andrew's monotone chain algorithm.
-    O(n log n) complexity.
-    """
-    # Convert, sort the points lexicographically, and remove duplicates
-    points = sorted(set(points))
-    if len(points) <= 1:
-        return points
-
-    # Build lower hull
-    lower = []
-    for p in points:
-        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
-            lower.pop()
-        lower.append(p)
-
-    # Build upper hull
-    upper = []
-    for p in reversed(points):
-        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
-            upper.pop()
-        upper.append(p)
-
-    # Concatenation of the lower and upper hulls gives the convex hull.
-    # Last point of each list is omitted because it is repeated at the
-    # beginning of the other list.
-    # Input to Polygon is a list of vertices in counter-clockwise order,
-    # starting at the point with the lexicographically smallest coordinates
-    return Polygon(lower[:-1] + upper[:-1])
-
-
-def minimum_bounding_circle(points):
-    """Returns the minimum bounding circle of a set of points as a
-    shapely.geometry.Polygon (64-sided polygon approximating a circle)
-    """
-    # TODO using cartesian coordinates, not geographic
-    mbc = make_circle(points)
-    if not mbc:
-        return None
-    x, y, radius = mbc
-    return Point(x, y).buffer(radius)
-
-
-def cluster_named_tuple():
-    """Defines a NamedTuple representing a single cluster.
-
-    Returns:
-        Named tuple with the following properties:
-            label (int): the id of the cluster
-            centroid: Point representing the cluster centre
-            geom (MultiPoint or Point): the cluster members
-            location (errorgeopy.Location): one cluster from the input set
-    """
-    return namedtuple('Cluster', ['label', 'centroid', 'location'])
-
-
-def mean_shift(location, location_callback, bandwidth=None):
-    """Returns one or more clusters of a set of points, using a mean shift
-    algorithm.
-    The result is sorted with the first value being the largest cluster.
+    Args:
+        location (errorgeopy.location.Location): the candidates to cluster.
+        location_callback (callable): constructor used to wrap each cluster's
+            members (normally ``errorgeopy.location.Location``).
 
     Kwargs:
-        bandwidth (float): If bandwidth is None, a value is detected
-        automatically from the input using estimate_bandwidth.
+        epsilon (float): maximum distance in metres between two candidates for
+            them to be considered neighbours. Defaults to 1000 m.
+        min_samples (int): minimum neighbourhood size for a core point.
+            Defaults to 1, so every candidate belongs to some cluster.
+        core_only (bool): if True, only core samples are kept as members.
+        Any other keyword arguments are passed to ``sklearn.cluster.DBSCAN``.
 
     Returns:
-        A list of NamedTuples (see get_cluster_named_tuple for a definition
-        of the tuple).
+        A list of ``Cluster`` named tuples, largest cluster first. Candidates
+        labelled as noise are omitted.
     """
-    pts = location._tuple_points()
-    if not pts:
-        return None
-    X = np.array(pts).reshape((len(pts), len(pts[0])))
-    if np.any(np.isnan(X)) or not np.all(np.isfinite(X)):
-        return None
-    X = Imputer().fit_transform(X)
-    X = X.astype(np.float32)
+    projected = location._projected_points()
+    if len(projected) < 2:
+        return []
+    X = _xy(projected)
+    if not _finite(X):
+        return []
+    db = DBSCAN(eps=epsilon, min_samples=min_samples, **kwargs).fit(X)
+    labels = np.array(db.labels_)
+    if core_only:
+        core_mask = np.zeros_like(labels, dtype=bool)
+        core_mask[db.core_sample_indices_] = True
+        labels = np.where(core_mask, labels, -1)
+    return _build_clusters(location, location_callback, labels, projected)
+
+
+def mean_shift(location, location_callback, bandwidth: Optional[float] = None):
+    """Clusters a ``Location``'s candidates with mean shift, in metres.
+
+    Kwargs:
+        bandwidth (float): kernel bandwidth in metres. If None, it is estimated
+            from the data with ``sklearn.cluster.estimate_bandwidth``.
+
+    Returns:
+        A list of ``Cluster`` named tuples, largest cluster first.
+    """
+    projected = location._projected_points()
+    if len(projected) < 2:
+        return []
+    X = _xy(projected)
+    if not _finite(X):
+        return []
     if not bandwidth:
         bandwidth = estimate_bandwidth(X, quantile=0.3)
-    ms = MeanShift(bandwidth=bandwidth or None, bin_seeding=False).fit(X)
-    clusters = []
-    for cluster_id, cluster_centre in enumerate(ms.cluster_centers_):
-        locations = []
-        for j, label in enumerate(ms.labels_):
-            if not label == cluster_id:
-                continue
-            locations.append(location.locations[j])
-        if not locations:
-            continue
-        clusters.append(cluster_named_tuple()(label=cluster_id,
-                                              centroid=Point(cluster_centre),
-                                              location=location_callback(
-                                                  locations)))
-    return clusters
+    if not bandwidth or bandwidth <= 0:
+        # All candidates coincide: a single cluster.
+        return _build_clusters(
+            location, location_callback, np.zeros(len(X), dtype=int), projected
+        )
+    ms = MeanShift(bandwidth=bandwidth, bin_seeding=False).fit(X)
+    return _build_clusters(location, location_callback, ms.labels_, projected)
 
 
-def affinity_propagation(location, location_callback):
-    """Returns one or more clusters of a set of points, using an affinity
-    propagation algorithm.
-    The result is sorted with the first value being the largest cluster.
+def affinity_propagation(location, location_callback, **kwargs):
+    """Clusters a ``Location``'s candidates with affinity propagation, in
+    metres. Keyword arguments are passed to
+    ``sklearn.cluster.AffinityPropagation``.
 
     Returns:
-        A list of NamedTuples (see get_cluster_named_tuple for a definition
-        of the tuple).
+        A list of ``Cluster`` named tuples, largest cluster first. If the
+        algorithm does not converge, an empty list is returned.
     """
-    pts = location._tuple_points()
-    if not pts:
-        return None
-    X = np.array(pts).reshape((len(pts), len(pts[0])))
-    if np.any(np.isnan(X)) or not np.all(np.isfinite(X)):
-        return None
-    X = Imputer().fit_transform(X)
-    X = X.astype(np.float32)
-    afkwargs = {
-        'damping': 0.5,
-        'convergence_iter': 15,
-        'max_iter': 200,
-        'copy': True,
-        'preference': None,
-        'affinity': 'euclidean',
-        'verbose': False
-    }
-    af = AffinityPropagation(**afkwargs).fit(X)
-    cluster_centers_indices = af.cluster_centers_indices_
-    clusters = []
-    for cluster_id, cluster_centre in enumerate(af.cluster_centers_):
-        locations = []
-        for j, label in enumerate(af.labels_):
-            if not label == cluster_id:
-                continue
-            locations.append(location.locations[j])
-        if not locations:
-            continue
-        clusters.append(cluster_named_tuple()(label=cluster_id,
-                                              centroid=Point(cluster_centre),
-                                              location=location_callback(
-                                                  locations)))
-    return clusters
+    projected = location._projected_points()
+    if len(projected) < 2:
+        return []
+    X = _xy(projected)
+    if not _finite(X):
+        return []
+    kwargs.setdefault("random_state", 0)
+    af = AffinityPropagation(**kwargs).fit(X)
+    if af.cluster_centers_indices_ is None or len(af.cluster_centers_indices_) == 0:
+        return []
+    return _build_clusters(location, location_callback, af.labels_, projected)
 
 
-def dbscan(location, location_callback, core_only=False, epsilon=1, **kwargs):
-    """Returns one or more clusters of a set of points, using a DBSCAN
-    algorithm.
-    The result is sorted with the first value being the largest cluster.
+CLUSTER_METHODS = {
+    "dbscan": dbscan,
+    "mean_shift": mean_shift,
+    "affinity_propagation": affinity_propagation,
+}
 
-    Returns:
-        A list of NamedTuples (see get_cluster_named_tuple for a definition
-        of the tuple).
 
-    Notes:
-        This implementation is not strictly correct (improved method explained
-            here http://geoffboeing.com/2014/08/clustering-to-reduce-spatial-data-set-size/),
-            but good enough for now.
-        The centre of a cluster computed with DBSCAN is not meaningful (because
-            they are irregularly-shaped), so centroids are determined as a point
-            in the cluster that is nearest the geometric centre of the cluster,
-            rather than merely the geometric centre.
+def resolve_cluster_method(method) -> Callable:
+    """Returns the clustering function for a name or callable, raising
+    ``ValueError`` for an unknown name."""
+    if callable(method):
+        return method
+    try:
+        return CLUSTER_METHODS[method]
+    except (KeyError, TypeError):
+        raise ValueError(
+            f"unknown clustering method {method!r}; "
+            f"choose from {sorted(CLUSTER_METHODS)}"
+        ) from None
+
+
+def get_clusters(location, location_callback, method="dbscan", **kwargs):
+    """Dispatches to a clustering function by name or callable."""
+    return resolve_cluster_method(method)(location, location_callback, **kwargs)
+
+
+# --------------------------------------------------------------------------- #
+# String helpers
+# --------------------------------------------------------------------------- #
+
+
+def long_substr(data: Sequence[str]) -> Optional[str]:
+    """Find the longest common substring of a sequence of strings, stripped of
+    surrounding whitespace. Returns an empty string if there is none.
     """
-    # TODO pretty sure the output of this is not sorted...
-    # TODO I don't know why, but in tests this raises
-    # errorgeopy/.tox/py35/lib/python3.5/site-packages/sklearn/utils/validation.py:386: DeprecationWarning: Passing 1d arrays as data is deprecated in 0.17 and willraise ValueError in 0.19. Reshape your data either using X.reshape(-1, 1) if your data has a single feature or X.reshape(1, -1) if it contains a single sample.
-    # Even though all methods using 2D arrays
-    pts = [p[0:2] for p in location._tuple_points()]
-    if not pts or len(pts) == 1:
-        return None
-    pts = np.array(pts)
-    # print(pts.ndim)
-    X = squareform(pdist(pts, metric='cityblock'))
-    if np.any(np.isnan(X)) or not np.all(np.isfinite(X)):
-        return None
-    X = StandardScaler().fit_transform(X)
-    # print(X.ndim)
-    # X = np.atleast_2d(X)
-    dbkwargs = {
-        'eps': epsilon,
-        'min_samples': 1,
-        'metric': euclidean_distances,
-        # 'metric': 'haversine',
-        'algorithm': 'brute',
-        'leaf_size': None
-    }
-    db = DBSCAN(**dbkwargs).fit(X)
-    core_samples_mask = np.zeros_like(db.labels_, dtype=bool)
-    core_samples_mask[db.core_sample_indices_] = True
-    labels = db.labels_
-    clusters = []
-    for k in set(labels):
-        class_member_mask = (labels == k)
-        if k == -1:
-            # Noise
-            continue
-        _filter = class_member_mask if not core_only else class_member_mask & core_samples_mask
-        _pts = list(map(Point, pts[_filter]))
-        centroid = MultiPoint(_pts).centroid
-        if len(pts) == 0 and _pts == centroid:
-            centroid = _pts[0]
-        else:
-            get_dist = lambda x: x.distance(centroid)
-            distances = list(map(get_dist, _pts))
-            centroid = _pts[distances.index(min(distances))]
-        clusters.append(cluster_named_tuple()(
-            label=k,
-            centroid=centroid,
-            location=location_callback(
-                list(compress(location.locations, _filter)))))
-    return clusters
-
-
-def get_clusters(location, location_callback, method=dbscan, **kwargs):
-    return method(location, location_callback, **kwargs)
-
-
-def long_substr(data):
-    """Find the longest substring, given a sequence of strings."""
     if not data:
         return None
     if len(data) == 1:
         return data[0]
-    substr = ''
-    for i in range(len(data[0])):
-        for j in range(len(data[0]) - i + 1):
-            if j > len(substr) and all(data[0][i:i + j] in x for x in data):
-                substr = data[0][i:i + j]
+    substr = ""
+    first = data[0]
+    for i in range(len(first)):
+        for j in range(len(first) - i + 1):
+            if j > len(substr) and all(first[i : i + j] in x for x in data):
+                substr = first[i : i + j]
     return substr.strip()
 
 
-def get_proj(epsg):
-    """Returns a pyproj partial representing a projedction from WGS84 to
-    a given projection.
+def fuzzy_dedupe(strings: Sequence[str], threshold: float = 95) -> list:
+    """Fuzzily de-duplicates a sequence of strings, returning the indices into
+    ``strings`` of the survivors, in their original order.
 
-    Args:
-        epsg: EPSG code for the target projection.
+    Mirrors the behaviour of the old ``fuzzywuzzy.process.dedupe``: for each
+    string, every other string scoring at least ``threshold`` (by
+    ``token_set_ratio``, after lower-casing and stripping punctuation) is
+    considered a duplicate, and the longest member of that group
+    (alphabetically first on ties) is kept. A threshold above 100 keeps
+    everything.
     """
-    project = partial(
-        pyproj.transform,
-        pyproj.Proj(init='EPSG:4326'),
-        pyproj.Proj(init='EPSG:{epsg}'.format(epsg=epsg)))
+    strings = list(strings)
+    if threshold > 100:
+        return list(range(len(strings)))
+    keep = []
+    for s in strings:
+        matches = process.extract(
+            s,
+            strings,
+            scorer=fuzz.token_set_ratio,
+            processor=default_process,
+            score_cutoff=threshold,
+            limit=None,
+        )
+        group = [m[0] for m in matches] or [s]
+        group.sort(key=lambda x: (-len(x), x))
+        winner = group[0]
+        index = strings.index(winner)
+        if index not in keep:
+            keep.append(index)
+    return sorted(keep)

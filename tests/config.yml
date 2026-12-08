@@ -1,14 +1,15 @@
 ArcGIS:
+  user_agent: errorgeopy-tests
   geocode:
     exactly_one: true
   reverse:
     distance: 1000
 Nominatim:
-  country_bias: "New Zealand"
+  user_agent: errorgeopy-tests
   geocode:
+    country_codes: nz
     addressdetails: true
     language: en
-    # geometry: kml # TODO wkt, kml, geojson
     exactly_one: false
   reverse:
     exactly_one: true

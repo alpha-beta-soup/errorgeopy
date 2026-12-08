@@ -1,37 +1,34 @@
-errorgeopy package
-==================
+API reference
+=============
 
-Submodules
-----------
-
-errorgeopy.address module
--------------------------
-
-.. automodule:: errorgeopy.address
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
-errorgeopy.geocoders module
----------------------------
+errorgeopy.geocoders
+--------------------
 
 .. automodule:: errorgeopy.geocoders
     :members:
     :undoc-members:
     :show-inheritance:
 
-errorgeopy.location module
---------------------------
+errorgeopy.location
+-------------------
 
 .. automodule:: errorgeopy.location
     :members:
     :undoc-members:
     :show-inheritance:
 
-Module contents
----------------
+errorgeopy.address
+------------------
 
-.. automodule:: errorgeopy
+.. automodule:: errorgeopy.address
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
+errorgeopy.utils
+----------------
+
+.. automodule:: errorgeopy.utils
     :members:
     :undoc-members:
     :show-inheritance:
