@@ -106,18 +106,24 @@ def geocode_payload(
     epsilon: float,
     first: bool,
     min_confidence: float | None,
+    method: str = "dbscan",
 ) -> Payload:
     """Geocodes ``query`` and gathers everything the page draws, over every
     candidate, or (``first``) each provider's first choice only, or
     (``min_confidence``) only candidates whose provider reports at least
-    that match confidence."""
+    that match confidence. ``method`` is ``"dbscan"`` (``epsilon`` as the
+    neighbourhood) or ``"hierarchical"`` (``epsilon`` as the complete-linkage
+    cut distance)."""
     result, caught = demo.geocode(query)
     scored = sum(c is not None for c in result.confidences)
     if first:
         result = result.first_choices()
     if min_confidence is not None:
         result = result.confident(min_confidence)
-    clusters = result.clusters(epsilon=epsilon)
+    if method == "hierarchical":
+        clusters = result.clusters("hierarchical", distance=epsilon)
+    else:
+        clusters = result.clusters(epsilon=epsilon)
     features = clusters.features()
     for feature, metres in zip(features, result.medoid_distances):
         feature["properties"]["medoid_distance"] = round(metres)
@@ -131,6 +137,11 @@ def geocode_payload(
         "candidates": {"type": "FeatureCollection", "features": features},
         "agreement": result.agreement(distance),
         "clusters": len(clusters),
+        "merge_distances": [round(h) for h in result.merge_distances()],
+        "natural_distance": result.natural_distance(),
+        "join_distances": [
+            [a, b, round(metres)] for (a, b), metres in result.join_distances().items()
+        ],
         "mbc_radius": result.mbc_radius,
         "mbc": geometry(result.mbc),
         "convex_hull": geometry(result.convex_hull),
@@ -195,6 +206,7 @@ def make_handler(demo: Demo) -> type[BaseHTTPRequestHandler]:
                             if "min_confidence" in params
                             else None
                         ),
+                        params.get("method", "dbscan"),
                     )
                     self._send_json(HTTPStatus.OK, payload)
                 elif url.path == "/api/reverse":

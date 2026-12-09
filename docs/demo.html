@@ -40,6 +40,10 @@
   li.medoid .dot { border-color: var(--ink); }
   li .who { color: var(--muted); font-size: 12px; }
   li .addr { overflow-wrap: anywhere; }
+  .chip { border: 1px solid #d1d5db; background: #fff; cursor: pointer; font: inherit; font-size: 11px; }
+  .chip:hover { background: #eef2f7; }
+  .chip.natural { border-color: #2563eb; color: #1d4ed8; font-weight: 600; }
+  .muted { color: #6b7280; font-size: 11px; }
   .badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: #eef2f7; color: #374151; margin-left: 4px; vertical-align: 1px; }
   .toggle { display: flex; gap: 10px; font-size: 13px; color: var(--muted); }
   .toggle label { cursor: pointer; }
@@ -73,8 +77,12 @@
       <input id="distance" title="Agreement is the share of candidates that fall within this distance of the medoid (the candidate closest to all the others). 100% means every provider agrees to within this distance." type="range" min="100" max="5000" step="100" value="1000">
     </div>
     <div class="control">
-      <label for="epsilon" title="DBSCAN groups candidates that are within this distance of another member of the same cluster. Smaller values split the candidates into more clusters; a candidate with no neighbour within this distance forms a cluster of its own.">Cluster neighbourhood (DBSCAN) &#9432;</label><output id="epsilon-out">1000 m</output>
-      <input id="epsilon" title="DBSCAN groups candidates that are within this distance of another member of the same cluster. Smaller values split the candidates into more clusters; a candidate with no neighbour within this distance forms a cluster of its own." type="range" min="100" max="5000" step="100" value="1000">
+      <label for="epsilon" id="epsilon-label" title="DBSCAN groups candidates that are within this distance of another member of the same cluster. Smaller values split the candidates into more clusters; a candidate with no neighbour within this distance forms a cluster of its own.">Cluster neighbourhood (DBSCAN) &#9432;</label><output id="epsilon-out">1000 m</output>
+      <input id="epsilon" title="Cluster distance, in metres." type="range" min="100" max="10000" step="100" value="1000">
+      <div class="toggle">Cluster by
+        <label><input type="radio" name="method" value="dbscan" checked> DBSCAN</label>
+        <label title="Complete linkage: a group's members are all within the cut distance of each other. The merge distances listed below are the heights at which this tree joins groups; the clusters change only when the cut crosses one of them."><input type="radio" name="method" value="hierarchical"> hierarchical &#9432;</label>
+      </div>
     </div>
     <div class="toggle">
       <label title="Keep only the first (highest-ranked) candidate from each provider, as Geocode.first_choices() does. Every statistic and the map then describe one answer per provider."><input id="first" type="checkbox"> First choice from each provider only &#9432;</label>
@@ -101,6 +109,7 @@
     </div>
     <p class="hint" id="confidence-legend" hidden>Match confidence: <span class="ramp"></span> low to high · <span class="dot-inline" style="background:#9ca3af"></span> none reported</p>
     <div id="components"></div>
+    <div id="scales"></div>
     <h2 id="candidates-title" hidden>Candidates</h2>
     <ol id="candidates"></ol>
     <p class="hint">Repeat queries are answered from the cache.</p>
@@ -182,6 +191,18 @@ function componentsRow(components, agreed) {
     + (parts.length ? `<p class="hint">Agreement by address part: ${parts.join(" ")}</p>` : "");
 }
 
+function scalesRows(d) {
+  if (!d.merge_distances.length) return "";
+  const natural = d.natural_distance;
+  const merges = d.merge_distances.map(m => {
+    const near = natural != null && Math.abs(m - natural) === Math.min(...d.merge_distances.map(x => Math.abs(x - natural)));
+    return `<button type="button" class="badge chip${near ? " natural" : ""}" data-metres="${m}" title="A group of answers formed at this distance. Click to set the cluster distance just above it.">${fmtMetres(m)}</button>`;
+  });
+  const joins = d.join_distances.map(([a, b, m]) => `<span class="badge" title="the distance at which ${a} and ${b} first share a group">${a} · ${b} ${fmtMetres(m)}</span>`);
+  return `<p class="hint" title="Merge distances: the scales at which groups of answers join, under complete linkage. The highlighted one is nearest the natural cut, the middle of the largest gap.">Answers group at: ${merges.join(" ")}${natural == null ? "" : ` <span class="muted">natural cut ${fmtMetres(natural)}</span>`}</p>`
+    + (joins.length ? `<p class="hint">Providers first agree at: ${joins.join(" ")}</p>` : "");
+}
+
 function fmtMetres(m) { return m == null ? "–" : m >= 10000 ? (m / 1000).toFixed(1) + " km" : m >= 100 ? Math.round(m) + " m" : m.toFixed(1) + " m"; }
 function pct(x) { return x == null ? "–" : Math.round(x * 100) + "%"; }
 function sameFeature(feature, other) { return !!other && feature.properties.provider === other.properties.provider && feature.properties.rank === other.properties.rank; }
@@ -251,6 +272,13 @@ function render() {
     list.appendChild(li);
   });
   $("components").innerHTML = componentsRow(d.components, d.agreed);
+  $("scales").innerHTML = scalesRows(d);
+  $("scales").querySelectorAll(".chip").forEach(chip => chip.addEventListener("click", () => {
+    const metres = Math.min(10000, Math.ceil((Number(chip.dataset.metres) + 1) / 100) * 100);
+    $("epsilon").value = metres;
+    $("epsilon-out").textContent = metres + " m";
+    geocode();
+  }));
   if (bounds.length) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
   else note("notes", "No candidates from any provider.");
 }
@@ -260,7 +288,7 @@ async function geocode() {
   if (!q) return;
   $("go").disabled = true;
   try {
-    const params = { q, distance: $("distance").value, epsilon: $("epsilon").value, first: $("first").checked ? "1" : "0" };
+    const params = { q, distance: $("distance").value, epsilon: $("epsilon").value, first: $("first").checked ? "1" : "0", method: document.querySelector("input[name=method]:checked").value };
     if ($("confident").checked) params.min_confidence = $("confidence").value / 100;
     current = await api("/api/geocode", params);
     render();
@@ -351,6 +379,11 @@ $("r-distance").addEventListener("input", () => {
 });
 document.querySelectorAll("input[name=colour]").forEach(r => r.addEventListener("change", render));
 $("first").addEventListener("change", () => current && geocode());
+document.querySelectorAll("input[name=method]").forEach(r => r.addEventListener("change", () => {
+  const h = r.value === "hierarchical";
+  $("epsilon-label").firstChild.textContent = h ? "Cluster cut distance (complete linkage) " : "Cluster neighbourhood (DBSCAN) ";
+  current && geocode();
+}));
 $("confident").addEventListener("change", () => { $("confidence").disabled = !$("confident").checked; current && geocode(); });
 $("confidence").addEventListener("input", () => {
   $("confidence-out").textContent = $("confidence").value + "%";
