@@ -100,13 +100,23 @@ class Demo:
 
 
 def geocode_payload(
-    demo: Demo, query: str, distance: float, epsilon: float, first: bool
+    demo: Demo,
+    query: str,
+    distance: float,
+    epsilon: float,
+    first: bool,
+    min_confidence: float | None,
 ) -> Payload:
     """Geocodes ``query`` and gathers everything the page draws, over every
-    candidate or (``first``) each provider's first choice only."""
+    candidate, or (``first``) each provider's first choice only, or
+    (``min_confidence``) only candidates whose provider reports at least
+    that match confidence."""
     result, caught = demo.geocode(query)
+    scored = sum(c is not None for c in result.confidences)
     if first:
         result = result.first_choices()
+    if min_confidence is not None:
+        result = result.confident(min_confidence)
     clusters = result.clusters(epsilon=epsilon)
     features = clusters.features()
     for feature, metres in zip(features, result.medoid_distances):
@@ -114,6 +124,7 @@ def geocode_payload(
     medoid = result.medoid
     return {
         "query": query,
+        "scored": scored,
         "agreed": result.agreed_components,
         "components": result.component_agreement(),
         "providers": result.providers,
@@ -179,6 +190,11 @@ def make_handler(demo: Demo) -> type[BaseHTTPRequestHandler]:
                         float(params.get("distance", 1000)),
                         float(params.get("epsilon", 1000)),
                         params.get("first", "0") == "1",
+                        (
+                            float(params["min_confidence"])
+                            if "min_confidence" in params
+                            else None
+                        ),
                     )
                     self._send_json(HTTPStatus.OK, payload)
                 elif url.path == "/api/reverse":
@@ -229,7 +245,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--no-browser", action="store_true", help="do not open a tab")
     args = parser.parse_args(argv)
 
-    logging.getLogger("geopy.extra.rate_limiter").setLevel(logging.ERROR)
+    logging.getLogger("geopy").setLevel(logging.ERROR)  # retries log tracebacks
     cache = Cache(str(args.cache)) if args.cache else Cache()
     pool = (
         GeocoderPool.fromfile(str(args.config), cache=cache)

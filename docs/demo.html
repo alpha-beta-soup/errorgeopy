@@ -26,6 +26,8 @@
   .control { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; margin: 6px 0; font-size: 13px; }
   .control input[type=range] { grid-column: 1 / -1; width: 100%; }
   .control label { cursor: help; }
+  .control input[type=checkbox] { vertical-align: -1px; margin-right: 2px; }
+  .control input[type=range]:disabled { opacity: .4; }
   .control output { color: var(--muted); font-variant-numeric: tabular-nums; }
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
   .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
@@ -48,6 +50,8 @@
   code { background: #eef2f7; padding: 0 4px; border-radius: 4px; }
   .leaflet-tooltip { font: 12px ui-sans-serif, system-ui, sans-serif; }
   .leaflet-container.reverse-mode { cursor: crosshair; }
+  .ramp { display: inline-block; width: 90px; height: 10px; vertical-align: -1px; border-radius: 2px; background: linear-gradient(to right, #fef0d9, #fdcc8a, #fc8d59, #e34a33, #b30000); }
+  .dot-inline { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; }
 </style>
 </head>
 <body>
@@ -75,6 +79,11 @@
     <div class="toggle">
       <label title="Keep only the first (highest-ranked) candidate from each provider, as Geocode.first_choices() does. Every statistic and the map then describe one answer per provider."><input id="first" type="checkbox"> First choice from each provider only &#9432;</label>
     </div>
+    <div class="control">
+      <label for="confidence" title="Keep only candidates whose provider reports a match confidence at or above this score, as Geocode.confident() does. Providers that report no score (Nominatim, Photon, Google) are dropped while this is on, so it is off by default."><input id="confident" type="checkbox"> Require match confidence &#9432;</label><output id="confidence-out">50%</output>
+      <input id="confidence" type="range" min="0" max="100" step="5" value="50" disabled>
+    </div>
+    <p class="hint" id="scored"></p>
     <div id="notes"></div>
     <div class="stats" id="stats" hidden>
       <div class="stat"><b id="s-count">–</b><span>candidates</span></div>
@@ -88,7 +97,9 @@
       Colour by
       <label><input type="radio" name="colour" value="provider" checked> provider</label>
       <label><input type="radio" name="colour" value="cluster"> cluster</label>
+      <label><input type="radio" name="colour" value="confidence"> confidence</label>
     </div>
+    <p class="hint" id="confidence-legend" hidden>Match confidence: <span class="ramp"></span> low to high · <span class="dot-inline" style="background:#9ca3af"></span> none reported</p>
     <div id="components"></div>
     <h2 id="candidates-title" hidden>Candidates</h2>
     <ol id="candidates"></ol>
@@ -119,6 +130,14 @@
 <script>
 const PALETTE = ["#d7301f", "#1f78b4", "#33a02c", "#ff7f00", "#6a3d9a", "#b15928", "#e7298a", "#0f766e"];
 const NOISE = "#9ca3af";
+const RAMP = ["#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"];  // ColorBrewer OrRd, low to high
+
+function rampColour(value) {
+  const x = Math.min(1, Math.max(0, value)) * (RAMP.length - 1), i = Math.floor(x), t = x - i;
+  if (i >= RAMP.length - 1) return RAMP[RAMP.length - 1];
+  const a = RAMP[i].match(/\w\w/g).map(h => parseInt(h, 16)), b = RAMP[i + 1].match(/\w\w/g).map(h => parseInt(h, 16));
+  return "#" + a.map((c, k) => Math.round(c + (b[k] - c) * t).toString(16).padStart(2, "0")).join("");
+}
 const $ = id => document.getElementById(id);
 
 const map = L.map("map", { zoomControl: true }).setView([-41.2, 174.9], 11);
@@ -143,6 +162,7 @@ function assignColours(providers) {
 function colourFor(props) {
   const by = document.querySelector("input[name=colour]:checked").value;
   if (tab === "forward" && by === "cluster") return props.cluster < 0 ? NOISE : PALETTE[props.cluster % PALETTE.length];
+  if (tab === "forward" && by === "confidence") return props.confidence == null ? NOISE : rampColour(props.confidence);
   assignColours([props.provider]);
   return providerColour[props.provider];
 }
@@ -196,6 +216,7 @@ function render() {
   d.warnings.forEach(w => note("notes", w));
   $("stats").hidden = false;
   $("colour-by").hidden = false;
+  $("confidence-legend").hidden = document.querySelector("input[name=colour]:checked").value !== "confidence";
   $("candidates-title").hidden = false;
   $("s-count").textContent = d.candidates.features.length;
   $("s-providers").textContent = d.providers.length;
@@ -203,6 +224,7 @@ function render() {
   $("s-clusters").textContent = d.clusters;
   $("s-largest").textContent = d.candidates.features.filter(f => f.properties.cluster === 0).length;
   $("s-radius").textContent = fmtMetres(d.mbc_radius);
+  $("scored").textContent = d.scored ? `${d.scored} candidate${d.scored === 1 ? "" : "s"} came with a match score; the rest are from providers that report none.` : "No provider reported a match score for this query.";
 
   layers.hull.clearLayers(); layers.mbc.clearLayers(); layers.points.clearLayers();
   if (d.convex_hull) L.geoJSON(d.convex_hull, { style: { color: "#374151", weight: 1, fillOpacity: .06 } }).addTo(layers.hull);
@@ -218,12 +240,12 @@ function render() {
     const isMedoid = sameFeature(f, d.medoid);
     bounds.push([lat, lon]);
     L.circleMarker([lat, lon], { radius: 8, color: isMedoid ? "#111" : "#fff", weight: isMedoid ? 3 : 1.5, fillColor: colour, fillOpacity: .9 })
-      .bindTooltip(`<b>${p.provider}</b> #${p.rank} · ${p.precision}<br>${p.address}`).addTo(layers.points);
+      .bindTooltip(`<b>${p.provider}</b> #${p.rank} · ${p.precision}${p.confidence == null ? "" : ` · ${Math.round(p.confidence * 100)}% sure`}<br>${p.address}`).addTo(layers.points);
     const li = document.createElement("li");
     if (isMedoid) li.className = "medoid";
     li.innerHTML = `<span class="dot" style="background:${colour}"></span><div>
       <div class="who">${p.provider} · rank ${p.rank}${isMedoid ? " · medoid" : ""}</div>
-      <div class="addr">${p.address}<span class="badge">${p.precision}</span>
+      <div class="addr">${p.address}<span class="badge">${p.precision}</span>${p.confidence == null ? "" : `<span class="badge" title="the provider's own match score">${Math.round(p.confidence * 100)}% sure</span>`}
         <span class="badge">${fmtMetres(p.medoid_distance)} to medoid</span>
         <span class="badge">${p.cluster < 0 ? "noise" : "cluster " + p.cluster}</span></div></div>`;
     list.appendChild(li);
@@ -238,7 +260,9 @@ async function geocode() {
   if (!q) return;
   $("go").disabled = true;
   try {
-    current = await api("/api/geocode", { q, distance: $("distance").value, epsilon: $("epsilon").value, first: $("first").checked ? "1" : "0" });
+    const params = { q, distance: $("distance").value, epsilon: $("epsilon").value, first: $("first").checked ? "1" : "0" };
+    if ($("confident").checked) params.min_confidence = $("confidence").value / 100;
+    current = await api("/api/geocode", params);
     render();
   } catch (err) {
     $("notes").innerHTML = "";
@@ -327,6 +351,12 @@ $("r-distance").addEventListener("input", () => {
 });
 document.querySelectorAll("input[name=colour]").forEach(r => r.addEventListener("change", render));
 $("first").addEventListener("change", () => current && geocode());
+$("confident").addEventListener("change", () => { $("confidence").disabled = !$("confident").checked; current && geocode(); });
+$("confidence").addEventListener("input", () => {
+  $("confidence-out").textContent = $("confidence").value + "%";
+  clearTimeout(timer);
+  timer = setTimeout(() => current && geocode(), 250);
+});
 map.on("click", e => { if (tab === "reverse") reverse(e.latlng); });
 
 // #reverse=lat,lon opens the reverse tab on that point; useful for sharing.
