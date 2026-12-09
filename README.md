@@ -26,7 +26,9 @@ All hull, circle and cluster computation happens in a local azimuthal
 equidistant projection centred on the candidates, so distances are in metres,
 and all returned geometries are Shapely objects in WGS84 longitude/latitude
 (with `__geo_interface__`, so they drop straight into GeoJSON, GeoPandas, and
-friends).
+friends). The package is fully type-annotated.
+
+![Seven candidate geocodes for "High Street, Lower Hutt", with their convex hull, concave hull, minimum bounding circle and clusters](docs/img/high-street.svg)
 
 ## Installation
 
@@ -54,11 +56,14 @@ location.centroid              # geometric centre of all answers
 location.most_central_location # the answer nearest that centre
 
 for cluster in location.clusters:  # DBSCAN, 1 km neighbourhood, largest first
-    print(cluster.label, len(cluster.location), cluster.centroid)
+    print(cluster.label, len(cluster), cluster.centroid)
     cluster.location.multipoint  # each cluster is itself a Location
 
-location.get_clusters(epsilon=500)       # DBSCAN with a 500 m neighbourhood
-location.get_clusters("mean_shift")      # or "affinity_propagation"
+location.get_clusters(epsilon=500)                    # DBSCAN, 500 m
+location.get_clusters("dbscan", min_samples=2).noise  # lone answers
+location.get_clusters("hierarchical", distance=2000)  # complete linkage, 2 km
+location.get_clusters("hierarchical", n_clusters=2)
+location.clusters.labels                              # one label per answer
 ```
 
 Reverse geocoding:
@@ -76,8 +81,9 @@ address.longest_common_substring()
 
 Anything geopy supports can be used. Configuration is keyed by geopy geocoder
 name; the `geocode` and `reverse` keys hold keyword arguments for those
-methods, and everything else goes to the geocoder's constructor. Many
-providers need an API key, so keep such a file out of source control.
+methods, and everything else goes to the geocoder's constructor. Values may
+refer to environment variables as `${NAME}` or `${NAME:-default}`, so API keys
+can stay out of the file.
 
 ```yaml
 # config.yml
@@ -90,7 +96,7 @@ ArcGIS:
   geocode:
     exactly_one: true
 GoogleV3:
-  api_key: ...
+  api_key: ${GOOGLE_API_KEY}
 ```
 
 ```python
@@ -101,10 +107,12 @@ from geopy.geocoders import Nominatim, Photon
 pool = GeocoderPool(geocoders=[Nominatim(user_agent="my-application"), Photon()])
 ```
 
-Providers that fail (timeouts, quota, outages) are skipped with a warning by
-default; pass `skip_errors=False` to raise instead. Please respect each
-provider's usage policy, in particular Nominatim's request for a descriptive
-user agent and at most one request per second.
+A reference to an unset variable with no default raises `ConfigError` when the
+pool is built, not when the first query fails. Providers that fail at query
+time (timeouts, quota, outages) are skipped with a warning by default; pass
+`skip_errors=False` to raise instead. Please respect each provider's usage
+policy, in particular Nominatim's request for a descriptive user agent and at
+most one request per second.
 
 ## Why?
 
@@ -122,13 +130,11 @@ a situation and ignore such "minority opinions". **This is exactly what
 errorgeopy can do for you.**
 
 For a vague query like "High Street, Lower Hutt" (there are several), the
-default pool returns something like three clusters of answers, a few kilometres
-apart. If you know your input to be well specified, you might pick the largest
-cluster and disregard the stragglers. If the input really is vague, the radius
-of the bounding circle tells you how vague, in metres, and the hull tells you
-where.
-
-![Delaunay circumcircles](docs/img/delaunay-circumcircles.png)
+default pool returns a handful of answers a few kilometres apart, as in the
+figure above. If you know your input to be well specified, you might pick the
+largest cluster and disregard the stragglers. If the input really is vague, the
+radius of the bounding circle tells you how vague, in metres, and the hull
+tells you where.
 
 ### Reading material
 
@@ -141,7 +147,8 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest                 # offline tests, run in CI on every push
 pytest -m network      # tests against live providers, run weekly in CI
-ruff check . && ruff format --check .
+ruff check . && ruff format --check . && mypy
+python docs/make_figure.py   # regenerate the README figure
 ```
 
 Documentation is built with Sphinx from the docstrings:
@@ -149,6 +156,8 @@ Documentation is built with Sphinx from the docstrings:
 ```sh
 cd docs && make html
 ```
+
+The roadmap lives in [TODO.md](TODO.md).
 
 ### Releasing
 

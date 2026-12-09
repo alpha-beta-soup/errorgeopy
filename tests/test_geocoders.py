@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import json
 import warnings
+from typing import Any
 
 import geopy.exc
 import pytest
@@ -9,26 +12,39 @@ from geopy.geocoders.base import Geocoder as GeopyGeocoder
 from geopy.location import Location as GeopyLocation
 
 import errorgeopy
-from errorgeopy import Address, Geocoder, GeocoderPool, Location, default_geocoders
+from errorgeopy import (
+    Address,
+    ConfigError,
+    Geocoder,
+    GeocoderPool,
+    Location,
+    default_geocoders,
+    expand_env,
+)
 from errorgeopy.geocoders import _action
 
-from .conftest import make_location
+from .conftest import make_location, some
 
 # --------------------------------------------------------------------------- #
 # Fakes
 # --------------------------------------------------------------------------- #
 
 
-class FakeGeocoder(GeopyGeocoder):
+class FakeGeocoder(GeopyGeocoder):  # type: ignore[misc]
     """A geopy-shaped geocoder that returns canned results and records calls."""
 
-    def __init__(self, results=None, error=None, **kwargs):
+    def __init__(
+        self,
+        results: list[GeopyLocation] | None = None,
+        error: Exception | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(**kwargs)
-        self.results = results if results is not None else []
+        self.results: list[GeopyLocation] = results if results is not None else []
         self.error = error
-        self.calls = []
+        self.calls: list[tuple[str, Any, dict[str, Any]]] = []
 
-    def geocode(self, query, *, exactly_one=True, **kwargs):
+    def geocode(self, query: Any, *, exactly_one: bool = True, **kwargs: Any) -> Any:
         self.calls.append(("geocode", query, kwargs))
         if self.error:
             raise self.error
@@ -36,7 +52,7 @@ class FakeGeocoder(GeopyGeocoder):
             return self.results[0] if self.results else None
         return list(self.results)
 
-    def reverse(self, query, *, exactly_one=True, **kwargs):
+    def reverse(self, query: Any, *, exactly_one: bool = True, **kwargs: Any) -> Any:
         self.calls.append(("reverse", query, kwargs))
         if self.error:
             raise self.error
@@ -45,11 +61,11 @@ class FakeGeocoder(GeopyGeocoder):
         return list(self.results)
 
 
-class ForwardOnly(GeopyGeocoder):
-    def geocode(self, query, **kwargs):
+class ForwardOnly(GeopyGeocoder):  # type: ignore[misc]
+    def geocode(self, query: Any, **kwargs: Any) -> GeopyLocation:
         return make_location("fwd", 0, 0)
 
-    def reverse(self, query, **kwargs):
+    def reverse(self, query: Any, **kwargs: Any) -> None:
         raise NotImplementedError
 
 
@@ -96,6 +112,55 @@ def test_geocoder_from_instance():
 def test_geocoder_unknown_service():
     with pytest.raises(geopy.exc.GeocoderNotFound):
         _ = Geocoder("NoSuchService").geocoder
+
+
+# --------------------------------------------------------------------------- #
+# Environment variables in configuration
+# --------------------------------------------------------------------------- #
+
+
+def test_expand_env(monkeypatch):
+    monkeypatch.setenv("EG_KEY", "secret")
+    monkeypatch.delenv("EG_MISSING", raising=False)
+    assert expand_env("${EG_KEY}") == "secret"
+    assert expand_env("key=${EG_KEY}!") == "key=secret!"
+    assert expand_env("${EG_MISSING:-fallback}") == "fallback"
+    assert expand_env("${EG_MISSING:-}") == ""
+    assert expand_env("${EG_KEY:-ignored}") == "secret"
+    assert expand_env({"a": ["${EG_KEY}", 1, None], "b": {"c": "${EG_KEY}"}}) == {
+        "a": ["secret", 1, None],
+        "b": {"c": "secret"},
+    }
+    assert expand_env(42) == 42
+    assert expand_env("$EG_KEY and ${not valid}") == "$EG_KEY and ${not valid}"
+    with pytest.raises(ConfigError, match="EG_MISSING"):
+        expand_env("${EG_MISSING}")
+
+
+def test_geocoder_config_expands_env(monkeypatch):
+    monkeypatch.setenv("EG_UA", "agent-from-env")
+    g = Geocoder(
+        "Nominatim",
+        {"user_agent": "${EG_UA}", "geocode": {"language": "${EG_LANG:-en}"}},
+    )
+    assert g.config == {"user_agent": "agent-from-env"}
+    assert g.geocode_kwargs == {"language": "en"}
+    assert g.geocoder.headers["User-Agent"] == "agent-from-env"
+
+
+def test_pool_keeps_unexpanded_config_and_fails_early(monkeypatch, tmp_path):
+    monkeypatch.setenv("EG_UA", "x")
+    cfg = {"Nominatim": {"user_agent": "${EG_UA}"}}
+    pool = GeocoderPool(cfg)
+    assert pool.config == cfg, "secrets are not copied into the pool's config"
+    assert pool.geocoders[0].config == {"user_agent": "x"}
+    monkeypatch.delenv("EG_UA")
+    with pytest.raises(ConfigError):
+        GeocoderPool(cfg)
+    path = tmp_path / "c.yml"
+    path.write_text("Nominatim:\n  user_agent: ${EG_UA}\n")
+    with pytest.raises(ConfigError):
+        GeocoderPool.fromfile(path)
 
 
 # --------------------------------------------------------------------------- #
@@ -188,7 +253,7 @@ def test_pool_default_geocoders_are_lazy_and_free():
 
 def test_pool_rejects_bad_arguments():
     with pytest.raises(TypeError):
-        GeocoderPool(config=["Nominatim"])
+        GeocoderPool(config=["Nominatim"])  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         GeocoderPool(geocoders="Nominatim")
     with pytest.raises(TypeError):
@@ -224,7 +289,7 @@ def test_geocode_merges_results_from_all_providers(high_street):
     assert len(result) == 7
     assert result.locations == high_street
     assert a.calls == [("geocode", "High Street, Lower Hutt", {})]
-    assert result.mbc_radius > 0
+    assert some(result.mbc_radius) > 0
 
 
 def test_geocode_exactly_one_default(high_street):
@@ -300,7 +365,7 @@ def test_live_geocode_default_pool():
     result = pool.geocode("High Street, Lower Hutt, New Zealand")
     assert isinstance(result, Location)
     assert len(result) >= 2
-    assert result.mbc_radius >= 0
+    assert some(result.mbc_radius) >= 0
     assert result.clusters is not None
 
 

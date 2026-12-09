@@ -26,12 +26,13 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
   "Topic :: Scientific/Engineering :: GIS",
   "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
 ]
 dependencies = [
   "geopy>=2.4",
   "shapely>=2.0",
   "numpy>=1.24",
-  "scikit-learn>=1.3",
+  "scipy>=1.10",
   "pyproj>=3.4",
   "rapidfuzz>=3.0",
   "pyyaml>=6.0",
@@ -40,7 +41,8 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=7", "pytest-cov>=4"]
 docs = ["sphinx>=7", "furo"]
-dev = ["errorgeopy[test,docs]", "ruff", "build", "twine"]
+typing = ["mypy>=1.8", "types-PyYAML"]
+dev = ["errorgeopy[test,docs,typing]", "ruff", "build", "twine"]
 
 [project.urls]
 Homepage = "https://github.com/alpha-beta-soup/errorgeopy"
@@ -50,6 +52,9 @@ Changelog = "https://github.com/alpha-beta-soup/errorgeopy/blob/master/CHANGES.t
 
 [tool.setuptools]
 packages = ["errorgeopy"]
+
+[tool.setuptools.package-data]
+errorgeopy = ["py.typed"]
 
 [tool.setuptools.dynamic]
 version = { attr = "errorgeopy.__version__" }
@@ -70,3 +75,21 @@ target-version = "py39"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"docs/make_figure.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+warn_unreachable = true
+files = ["errorgeopy", "tests", "docs/make_figure.py"]
+
+[[tool.mypy.overrides]]
+module = ["geopy.*", "shapely.*", "scipy.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_untyped_decorators = false

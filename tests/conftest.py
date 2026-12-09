@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import os
+from typing import Any, TypeVar
 
 import pytest
 from geopy.location import Location as GeopyLocation
@@ -6,18 +9,28 @@ from geopy.point import Point as GeopyPoint
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 
+T = TypeVar("T")
 
-def make_location(address, lat, lon, raw=None):
+
+def some(value: T | None) -> T:
+    """Narrows an Optional for the type checker; fails the test if None."""
+    assert value is not None
+    return value
+
+
+def make_location(
+    address: str, lat: float, lon: float, raw: dict[str, Any] | None = None
+) -> GeopyLocation:
     return GeopyLocation(address, GeopyPoint(lat, lon), raw or {"address": address})
 
 
 @pytest.fixture
-def configfile():
+def configfile() -> str:
     return os.path.join(HERE, "config.yml")
 
 
 @pytest.fixture
-def high_street():
+def high_street() -> list[GeopyLocation]:
     """Seven plausible candidate results for "High Street, Lower Hutt", in two
     groups a few kilometres apart plus outliers, as recorded from real
     providers in the README."""
@@ -35,7 +48,7 @@ def high_street():
 
 
 @pytest.fixture
-def petone():
+def petone() -> list[GeopyLocation]:
     """Three near-identical reverse geocodes of one address, plus one that is
     clearly somewhere else."""
     return [

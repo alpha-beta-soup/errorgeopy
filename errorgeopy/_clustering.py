@@ -1,0 +1,128 @@
+"""Clustering of small planar point sets, built on numpy and scipy.
+
+Every function takes an ``(n, 2)`` array of projected coordinates in metres
+and returns an ``(n,)`` integer array of cluster labels, ``-1`` meaning
+noise (a point that belongs to no cluster). The functions know nothing about
+geocoding; :mod:`errorgeopy.location` turns labels into clusters of candidate
+locations.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.cluster.hierarchy import fcluster, linkage
+from scipy.spatial import cKDTree
+
+Labels = NDArray[np.int64]
+Points = NDArray[np.float64]
+
+LinkageMethod = Literal[
+    "single", "complete", "average", "weighted", "centroid", "median", "ward"
+]
+
+
+def _as_points(X: Points) -> Points:
+    X = np.asarray(X, dtype=np.float64)
+    if X.ndim != 2 or X.shape[1] != 2:
+        raise ValueError(f"expected an (n, 2) array of points, got shape {X.shape}")
+    if not np.all(np.isfinite(X)):
+        raise ValueError("points must be finite")
+    return X
+
+
+def dbscan_labels(X: Points, eps: float, min_samples: int = 1) -> Labels:
+    """Density-based clustering (DBSCAN, Ester et al. 1996).
+
+    A point is a *core* point if at least ``min_samples`` points (itself
+    included) lie within ``eps`` of it. Clusters are the connected groups of
+    core points, plus any non-core point within ``eps`` of a core point. The
+    remaining points are noise, labelled ``-1``. With ``min_samples=1`` every
+    point is core and the result is equivalent to single-linkage clustering
+    cut at ``eps``.
+
+    Args:
+        X: ``(n, 2)`` array of coordinates.
+        eps: neighbourhood radius, in the units of ``X``.
+        min_samples: minimum neighbourhood size for a core point.
+    """
+    X = _as_points(X)
+    if eps <= 0:
+        raise ValueError("eps must be positive")
+    if min_samples < 1:
+        raise ValueError("min_samples must be at least 1")
+    n = len(X)
+    labels: Labels = np.full(n, -1, dtype=np.int64)
+    if n == 0:
+        return labels
+    neighbours = cKDTree(X).query_ball_point(X, r=eps)
+    core = [len(nb) >= min_samples for nb in neighbours]
+    current = 0
+    for seed in range(n):
+        if labels[seed] != -1 or not core[seed]:
+            continue
+        labels[seed] = current
+        stack = [seed]
+        while stack:
+            i = stack.pop()
+            for j in neighbours[i]:
+                if labels[j] == -1:
+                    labels[j] = current
+                    if core[j]:
+                        stack.append(j)
+        current += 1
+    return labels
+
+
+def linkage_matrix(X: Points, method: LinkageMethod = "complete") -> Points:
+    """The scipy linkage matrix for hierarchical clustering of ``X`` with
+    Euclidean distances; see :func:`scipy.cluster.hierarchy.linkage`. Useful
+    for drawing a dendrogram. Needs at least two points.
+    """
+    X = _as_points(X)
+    if len(X) < 2:
+        raise ValueError("need at least two points to build a linkage")
+    return np.asarray(linkage(X, method=method), dtype=np.float64)
+
+
+def hierarchical_labels(
+    X: Points,
+    method: LinkageMethod = "complete",
+    distance: float | None = None,
+    n_clusters: int | None = None,
+) -> Labels:
+    """Agglomerative hierarchical clustering, cut either at a distance or at
+    a number of clusters. Never produces noise.
+
+    Args:
+        X: ``(n, 2)`` array of coordinates.
+        method: linkage criterion. ``"complete"`` (default) means every pair
+            of members of a cluster is within ``distance`` of each other;
+            ``"single"`` means each member is within ``distance`` of some
+            other member; ``"average"`` and the rest are as in scipy.
+        distance: cut the tree so that no cluster is merged at a distance
+            above this value, in the units of ``X``.
+        n_clusters: cut the tree into at most this many clusters. Exactly one
+            of ``distance`` and ``n_clusters`` must be given.
+    """
+    X = _as_points(X)
+    if (distance is None) == (n_clusters is None):
+        raise ValueError("give exactly one of distance or n_clusters")
+    n = len(X)
+    if n == 0:
+        return np.empty(0, dtype=np.int64)
+    if n == 1:
+        return np.zeros(1, dtype=np.int64)
+    Z = linkage_matrix(X, method)
+    if distance is not None:
+        if distance < 0:
+            raise ValueError("distance must not be negative")
+        flat = fcluster(Z, t=distance, criterion="distance")
+    else:
+        assert n_clusters is not None
+        if n_clusters < 1:
+            raise ValueError("n_clusters must be at least 1")
+        flat = fcluster(Z, t=n_clusters, criterion="maxclust")
+    return np.asarray(flat, dtype=np.int64) - 1

@@ -28,16 +28,18 @@ jobs:
         run: pytest --cov --cov-report=term-missing
 
   lint:
-    name: Lint
+    name: Lint and type-check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install ruff
+          cache: pip
+      - run: python -m pip install -e ".[test,typing]" ruff
       - run: ruff check .
       - run: ruff format --check .
+      - run: mypy
 
   build:
     name: Build distribution

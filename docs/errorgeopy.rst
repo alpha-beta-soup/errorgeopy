@@ -24,11 +24,3 @@ errorgeopy.address
     :members:
     :undoc-members:
     :show-inheritance:
-
-errorgeopy.utils
-----------------
-
-.. automodule:: errorgeopy.utils
-    :members:
-    :undoc-members:
-    :show-inheritance:

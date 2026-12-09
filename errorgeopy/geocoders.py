@@ -13,21 +13,28 @@ the sake of efficiency. Both forward and backward ("reverse") geocoding are
 supported, but note that not all geocoding services exposed via `errorgeopy`
 support both methods.
 
+Configuration values may refer to environment variables as ``${NAME}`` or
+``${NAME:-default}``, so that API keys can be kept out of configuration files.
+
 .. moduleauthor Richard Law <richard.m.law@gmail.com>
 """
 
+from __future__ import annotations
+
 import copy
 import json
+import os
+import re
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Optional
+from typing import IO, Any, Callable, TypeVar, Union
 
-import geopy
 import geopy.exc
 from geopy.geocoders import get_geocoder_for_service
 from geopy.geocoders.base import Geocoder as GeopyGeocoder
+from geopy.location import Location as GeopyLocation
 
 from errorgeopy import __version__
 from errorgeopy.address import Address
@@ -35,8 +42,47 @@ from errorgeopy.location import Location
 
 USER_AGENT = f"errorgeopy/{__version__}"
 
+Config = Mapping[str, Any]
+ConfigParser = Callable[[IO[str]], Any]
+T = TypeVar("T")
 
-def default_geocoders() -> list:
+_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+class ConfigError(ValueError):
+    """Raised for invalid geocoder configuration, including a reference to
+    an environment variable that is not set."""
+
+
+def expand_env(value: T) -> T:
+    """Recursively replaces ``${NAME}`` and ``${NAME:-default}`` in the
+    strings of a configuration structure with environment variables.
+
+    A reference to an unset variable with no default raises
+    :class:`ConfigError`. Non-string values are returned unchanged.
+    """
+    if isinstance(value, str):
+
+        def replace(match: re.Match[str]) -> str:
+            name, default = match.group(1), match.group(2)
+            if name in os.environ:
+                return os.environ[name]
+            if default is not None:
+                return default
+            raise ConfigError(
+                f"configuration refers to environment variable {name!r}, "
+                "which is not set"
+            )
+
+        return _ENV_REFERENCE.sub(replace, value)  # type: ignore[return-value]
+    if isinstance(value, Mapping):
+        return {k: expand_env(v) for k, v in value.items()}  # type: ignore[return-value]
+    if isinstance(value, list):
+        return [expand_env(v) for v in value]  # type: ignore[return-value]
+    return value
+
+
+def default_geocoders() -> list[GeopyGeocoder]:
     """The geocoders used by a :class:`GeocoderPool` when none are configured:
     the free, no-sign-up services supported by geopy (Nominatim, ArcGIS and
     Photon). Built on demand rather than at import time.
@@ -54,20 +100,22 @@ def default_geocoders() -> list:
     ]
 
 
-def _action(geocoder, query, method, kwargs=None, skip_errors=True):
+def _action(
+    geocoder: GeopyGeocoder,
+    query: Any,
+    method: str,
+    kwargs: Mapping[str, Any] | None = None,
+    skip_errors: bool = True,
+) -> list[GeopyLocation]:
     """Private function, performs a geocoding action.
 
     Args:
-        geocoder (geopy.geocoders.base.Geocoder): A geocoder to run a query
-            against.
-        query (str, tuple): The address (forward) or location (reverse) you
-            wish to geocode.
-        method (str): The name of the method to call on the geocoder (e.g.
+        geocoder: A geocoder to run a query against.
+        query: The address (forward) or location (reverse) to geocode.
+        method: The name of the method to call on the geocoder (e.g.
             "reverse", "geocode").
-
-    Kwargs:
-        kwargs (dict): Kwargs for the method.
-        skip_errors (bool): If a service error (timeout, quota, unavailable,
+        kwargs: Keyword arguments for the method.
+        skip_errors: If a service error (timeout, quota, unavailable,
             authentication) is encountered, controls whether the exception is
             raised, or whether a warning is emitted and the service's result
             is treated as empty.
@@ -92,12 +140,22 @@ def _action(geocoder, query, method, kwargs=None, skip_errors=True):
     return list(result) if isinstance(result, list) else [result]
 
 
-def _geocode(geocoder, query, kwargs=None, skip_errors=True):
+def _geocode(
+    geocoder: GeopyGeocoder,
+    query: Any,
+    kwargs: Mapping[str, Any] | None = None,
+    skip_errors: bool = True,
+) -> list[GeopyLocation]:
     """Private function, forward geocodes a string address."""
     return _action(geocoder, query, "geocode", kwargs, skip_errors)
 
 
-def _reverse(geocoder, query, kwargs=None, skip_errors=True):
+def _reverse(
+    geocoder: GeopyGeocoder,
+    query: Any,
+    kwargs: Mapping[str, Any] | None = None,
+    skip_errors: bool = True,
+) -> list[GeopyLocation]:
     """Private function, reverse geocodes a point."""
     return _action(geocoder, query, "reverse", kwargs, skip_errors)
 
@@ -110,28 +168,36 @@ class Geocoder:
     object can be obtained via the ``geocoder`` attribute.
     """
 
-    def __init__(self, name: str, config: Optional[dict] = None, instance=None):
+    def __init__(
+        self,
+        name: str,
+        config: Config | None = None,
+        instance: GeopyGeocoder | None = None,
+    ) -> None:
         """A single geocoding service with configuration.
 
         Args:
-            name (str): Name of the geocoding service. Must be a name used by
-                geopy (e.g. "Nominatim", "ArcGIS", "GoogleV3").
-            config (dict): Configuration for that geocoder, meeting the geopy
-                API. The keys ``geocode`` and ``reverse`` are reserved for
-                keyword arguments to those methods; all other keys are passed
-                to the geopy geocoder's constructor.
-            instance (geopy.geocoders.base.Geocoder): an already-constructed
-                geopy geocoder to use instead of building one from ``config``.
+            name: Name of the geocoding service. Must be a name used by geopy
+                (e.g. "Nominatim", "ArcGIS", "GoogleV3").
+            config: Configuration for that geocoder, meeting the geopy API.
+                The keys ``geocode`` and ``reverse`` are reserved for keyword
+                arguments to those methods; all other keys are passed to the
+                geopy geocoder's constructor. ``${NAME}`` references to
+                environment variables are expanded.
+            instance: an already-constructed geopy geocoder to use instead of
+                building one from ``config``.
         """
         self._name = name
-        config = dict(config or {})
-        self._geocode_kwargs = dict(config.pop("geocode", None) or {})
-        self._reverse_kwargs = dict(config.pop("reverse", None) or {})
-        self._config = config
+        expanded: dict[str, Any] = expand_env(dict(config or {}))
+        self._geocode_kwargs: dict[str, Any] = dict(expanded.pop("geocode", None) or {})
+        self._reverse_kwargs: dict[str, Any] = dict(expanded.pop("reverse", None) or {})
+        self._config = expanded
         self._instance = instance
 
     @classmethod
-    def from_instance(cls, geocoder, config: Optional[dict] = None) -> "Geocoder":
+    def from_instance(
+        cls, geocoder: GeopyGeocoder, config: Config | None = None
+    ) -> Geocoder:
         """Wraps an existing geopy geocoder instance, optionally with
         ``geocode`` and ``reverse`` keyword arguments in ``config``.
         """
@@ -142,11 +208,11 @@ class Geocoder:
             )
         return cls(type(geocoder).__name__, config, instance=geocoder)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"Geocoder({self._name!r})"
 
     @property
-    def geocoder(self):
+    def geocoder(self) -> GeopyGeocoder:
         """The ``geopy.geocoders.base.Geocoder`` instance, built on first
         access from the name and configuration.
         """
@@ -161,21 +227,25 @@ class Geocoder:
         return self._name
 
     @property
-    def config(self) -> dict:
+    def config(self) -> dict[str, Any]:
         """The configuration of the geocoder (less the kwargs for the
-        ``geocode`` and ``reverse`` methods), as a dictionary.
+        ``geocode`` and ``reverse`` methods), as a dictionary, with
+        environment variables expanded.
         """
         return self._config
 
     @property
-    def geocode_kwargs(self) -> dict:
+    def geocode_kwargs(self) -> dict[str, Any]:
         """Keyword arguments used for ``geocode`` calls."""
         return self._geocode_kwargs
 
     @property
-    def reverse_kwargs(self) -> dict:
+    def reverse_kwargs(self) -> dict[str, Any]:
         """Keyword arguments used for ``reverse`` calls."""
         return self._reverse_kwargs
+
+
+GeocoderLike = Union[GeopyGeocoder, Geocoder]
 
 
 class GeocoderPool:
@@ -187,19 +257,24 @@ class GeocoderPool:
     (e.g. a universal ``country_codes``), although this is not enforced.
     """
 
-    def __init__(self, config: Optional[dict] = None, geocoders=None, skip_errors=True):
+    def __init__(
+        self,
+        config: Config | None = None,
+        geocoders: Iterable[GeocoderLike] | None = None,
+        skip_errors: bool = True,
+    ) -> None:
         """Initialises a pool of geocoders to run queries over in parallel.
 
         Args:
-            config (dict): A dictionary representing configuration for a suite
-                of geocoders to be used for geocoding queries, keyed by geopy
+            config: A dictionary representing configuration for a suite of
+                geocoders to be used for geocoding queries, keyed by geopy
                 geocoder name.
             geocoders: An iterable of ``geopy.geocoders.base.Geocoder``
                 instances (or :class:`Geocoder` wrappers) to use instead of
                 ``config``. If neither is given, :func:`default_geocoders` is
                 used.
-            skip_errors (bool): whether a failing service is skipped with a
-                warning (default) or raises.
+            skip_errors: whether a failing service is skipped with a warning
+                (default) or raises.
 
         Notes:
             The structure of the configuration file (``GeocoderPool.fromfile``)
@@ -207,53 +282,57 @@ class GeocoderPool:
             geopy geocoders, their instantiation options, and method signatures
             for ``geocode`` and ``reverse``. See the `geopy documentation`_ for
             possible options. Note in particular that for a large number of
-            possible geocoders, authentication tokens are required. They must
-            be included in your configuration; so be careful with including
-            this file in source control or generally sharing it. The default
-            arguments used by geopy will be used if any keyword arguments are
-            absent in the configuration.
+            possible geocoders, authentication tokens are required. Refer to
+            them as ``${NAME}`` to read them from environment variables, so
+            that the configuration can be shared without the secrets. The
+            default arguments used by geopy will be used if any keyword
+            arguments are absent in the configuration.
 
         .. _`geopy documentation`: https://geopy.readthedocs.io/en/stable/
         """
         self._skip_errors = skip_errors
+        self._config: dict[str, Any] | None
         if config is not None and geocoders is not None:
             raise TypeError("give either config or geocoders, not both")
         if config is not None:
-            if not isinstance(config, dict):
-                raise TypeError("GeocoderPool configuration must be a dictionary")
-            self._config = config
-            cfg = copy.deepcopy(config)
-            self._geocoders = [Geocoder(name, cfg[name]) for name in cfg]
+            if not isinstance(config, Mapping):
+                raise TypeError("GeocoderPool configuration must be a mapping")
+            self._config = dict(config)
+            cfg = copy.deepcopy(self._config)
+            wrapped = [Geocoder(name, cfg[name]) for name in cfg]
         else:
             self._config = None
             if geocoders is None:
                 geocoders = default_geocoders()
-            if not isinstance(geocoders, Iterable) or isinstance(geocoders, str):
+            if isinstance(geocoders, (str, bytes)) or not isinstance(
+                geocoders, Iterable
+            ):
                 raise TypeError("GeocoderPool member geocoders must be an iterable")
-            self._geocoders = [
+            wrapped = [
                 g if isinstance(g, Geocoder) else Geocoder.from_instance(g)
                 for g in geocoders
             ]
-        self._geocoders = self._dedupe(self._geocoders)
+        self._geocoders = self._dedupe(wrapped)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "\n".join(g.name for g in self._geocoders)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"GeocoderPool({[g.name for g in self._geocoders]!r})"
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._geocoders)
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Geocoder]:
         return iter(self._geocoders)
 
     @staticmethod
-    def _dedupe(geocoders):
+    def _dedupe(geocoders: Iterable[Geocoder]) -> list[Geocoder]:
         """Removes geocoders with duplicate names, preserving order, with a
         warning.
         """
-        seen, unique = set(), []
+        seen: set[str] = set()
+        unique: list[Geocoder] = []
         for g in geocoders:
             if g.name in seen:
                 warnings.warn(f"Duplicate geocoder {g.name!r} ignored", stacklevel=3)
@@ -263,21 +342,27 @@ class GeocoderPool:
         return unique
 
     @property
-    def config(self) -> Optional[dict]:
-        """The (unmodified) configuration dictionary the pool was built from,
-        or None if it was built from geocoder instances.
+    def config(self) -> dict[str, Any] | None:
+        """The configuration dictionary the pool was built from, as given
+        (environment variable references unexpanded), or None if it was built
+        from geocoder instances.
         """
         return self._config
 
     @property
-    def geocoders(self) -> list:
+    def geocoders(self) -> list[Geocoder]:
         """The list of unique :class:`Geocoder` wrappers that will be used when
         geocoding.
         """
         return self._geocoders
 
     @classmethod
-    def fromfile(cls, config, caller=None, **kwargs) -> "GeocoderPool":
+    def fromfile(
+        cls,
+        config: str | os.PathLike[str],
+        caller: ConfigParser | None = None,
+        **kwargs: Any,
+    ) -> GeocoderPool:
         """Instantiates a GeocoderPool from a configuration file. For example,
         a ``config.yml`` file may look like::
 
@@ -296,6 +381,8 @@ class GeocoderPool:
               reverse:
                 exactly_one: true
                 language: en
+            GoogleV3:
+              api_key: ${GOOGLE_API_KEY}
 
         Then you could use this classmethod as follows:
 
@@ -303,13 +390,11 @@ class GeocoderPool:
             >>> gpool = GeocoderPool.fromfile('./config.yml')  # doctest: +SKIP
 
         Args:
-            config (str or Path): path to a configuration file on your system.
-
-        Kwargs:
-            caller (function): optional function that will parse the open
-                config file into a Python dictionary. If omitted, the file is
-                parsed as JSON if its suffix is ``.json`` and as YAML otherwise.
-            Remaining keyword arguments are passed to :class:`GeocoderPool`.
+            config: path to a configuration file on your system.
+            caller: optional function that will parse the open config file
+                into a Python dictionary. If omitted, the file is parsed as
+                JSON if its suffix is ``.json`` and as YAML otherwise.
+            **kwargs: passed to :class:`GeocoderPool`.
         """
         path = Path(config)
         if caller is None:
@@ -322,56 +407,51 @@ class GeocoderPool:
         with open(path, encoding="utf-8") as cfg:
             return cls(config=caller(cfg), **kwargs)
 
-    def _pool_query(self, query, func, attr, callback, extra_kwargs):
+    def _pool_query(
+        self,
+        query: Any,
+        func: Callable[..., list[GeopyLocation]],
+        attr: str,
+        extra_kwargs: Mapping[str, Any],
+    ) -> list[GeopyLocation]:
         """Uses ``query`` to perform ``func`` with the kwargs held in the
         ``attr`` attribute of each geocoder, in parallel against all configured
-        geocoders. Performs ``callback`` on the flattened list of results.
+        geocoders, returning the flattened list of results.
         """
         geocoders = self.geocoders
         if not geocoders:
-            return callback([])
+            return []
 
-        def run(g):
+        def run(g: Geocoder) -> list[GeopyLocation]:
             kwargs = {**getattr(g, attr), **extra_kwargs}
             return func(g.geocoder, query, kwargs, self._skip_errors)
 
         with ThreadPoolExecutor(max_workers=len(geocoders)) as pool:
             results = list(pool.map(run, geocoders))
-        flattened = [item for sublist in results for item in sublist]
-        return callback(flattened)
+        return [item for sublist in results for item in sublist]
 
-    def geocode(self, query, **kwargs) -> Location:
+    def geocode(self, query: str, **kwargs: Any) -> Location:
         """Forward geocoding: given a string address, return candidate point
         locations from every configured provider, with ways to interrogate the
         spatial error in the result.
 
         Args:
-            query (str): Address you want to find the location of.
-
-        Kwargs:
-            Keyword arguments passed to every provider's ``geocode`` method, on
-            top of any configured for that provider.
-
-        Returns:
-            An ``errorgeopy.location.Location`` instance.
+            query: Address you want to find the location of.
+            **kwargs: passed to every provider's ``geocode`` method, on top
+                of any configured for that provider.
         """
-        return self._pool_query(query, _geocode, "geocode_kwargs", Location, kwargs)
+        return Location(self._pool_query(query, _geocode, "geocode_kwargs", kwargs))
 
-    def reverse(self, query, **kwargs) -> Address:
+    def reverse(self, query: Any, **kwargs: Any) -> Address:
         """Reverse geocoding: given a point location, return candidate string
         addresses from every configured provider, with ways to interrogate the
         uncertainty in the result.
 
         Args:
-            query (``geopy.point.Point``, iterable of (lat, lon), or string as
-                "%(latitude)s, %(longitude)s"): The coordinates for which you
+            query: ``geopy.point.Point``, iterable of (lat, lon), or string as
+                "%(latitude)s, %(longitude)s": the coordinates for which you
                 wish to obtain the closest human-readable addresses.
-
-        Kwargs:
-            Keyword arguments passed to every provider's ``reverse`` method, on
-            top of any configured for that provider.
-
-        Returns:
-            An ``errorgeopy.address.Address`` instance.
+            **kwargs: passed to every provider's ``reverse`` method, on top
+                of any configured for that provider.
         """
-        return self._pool_query(query, _reverse, "reverse_kwargs", Address, kwargs)
+        return Address(self._pool_query(query, _reverse, "reverse_kwargs", kwargs))

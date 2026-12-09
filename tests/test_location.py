@@ -1,14 +1,15 @@
 import math
+from typing import Any
 
+import numpy as np
 import pytest
 import shapely
 from geopy.point import Point as GeopyPoint
 from shapely.geometry import GeometryCollection, MultiPoint, Point, Polygon
 
-from errorgeopy import Location, LocationClusters
-from errorgeopy.utils import Cluster
+from errorgeopy import Cluster, ClusterMethod, Location, LocationClusters
 
-from .conftest import make_location
+from .conftest import make_location, some
 
 
 def test_construction_and_members(high_street):
@@ -45,7 +46,7 @@ def test_setitem_validates_and_invalidates_cache(high_street):
     with pytest.raises(TypeError):
         loc[0] = "nope"
     loc[0] = high_street[6]
-    assert not loc.centroid.equals(before)
+    assert not some(loc.centroid).equals(before)
 
 
 def test_equality(high_street):
@@ -64,8 +65,9 @@ def test_empty_location_properties_are_none():
     assert loc.convex_hull is None
     assert loc.concave_hull is None
     assert loc.get_concave_hull() is None
-    assert loc.clusters is None
-    assert loc.get_clusters() is None
+    assert len(loc.clusters) == 0
+    assert loc.clusters.labels.tolist() == []
+    assert len(loc.get_clusters()) == 0
     assert loc.__geo_interface__["type"] == "MultiPoint"
 
 
@@ -85,7 +87,7 @@ def test_centroid_is_geographic_and_inside_hull(high_street):
     c = loc.centroid
     assert isinstance(c, Point)
     assert -42 < c.y < -41 and 174 < c.x < 175
-    assert loc.convex_hull.contains(c)
+    assert some(loc.convex_hull).contains(c)
 
 
 def test_most_central_location_is_a_member(high_street):
@@ -97,7 +99,7 @@ def test_most_central_location_is_a_member(high_street):
 
 def test_minimum_candidates_for_geometry(high_street):
     one = Location(high_street[:1])
-    assert one.centroid.equals(Point(174.9673, -41.166847))
+    assert some(one.centroid).equals(Point(174.9673, -41.166847))
     assert one.mbc is None
     assert one.mbc_radius is None
     assert one.convex_hull is None
@@ -115,18 +117,18 @@ def test_minimum_candidates_for_geometry(high_street):
 def test_mbc_radius_is_metres(high_street):
     loc = Location(high_street[:2])
     # Taita to Boulcott is roughly 5.6 km apart, so the radius is ~2.8 km
-    assert 2500 < loc.mbc_radius < 3100
+    assert 2500 < some(loc.mbc_radius) < 3100
     # and the minimum bounding circle contains both points. The circle is a
     # polygon approximation whose chords sag inside the true circle by a few
     # metres, so allow a tolerance of ~20 m (in degrees).
-    assert all(loc.mbc.buffer(2e-4).contains(p) for p in loc._shapely_points())
+    assert all(some(loc.mbc).buffer(2e-4).contains(p) for p in loc._shapely_points())
 
 
 def test_mbc_is_metric_not_degrees(high_street):
     """At 41 degrees south a degree of longitude is much shorter than a degree
     of latitude, so a circle computed in metres is an ellipse in degrees."""
     loc = Location(high_street)
-    minx, miny, maxx, maxy = loc.mbc.bounds
+    minx, miny, maxx, maxy = some(loc.mbc).bounds
     assert (maxx - minx) / (maxy - miny) == pytest.approx(
         1 / math.cos(math.radians(41.2)), rel=0.02
     )
@@ -135,10 +137,10 @@ def test_mbc_is_metric_not_degrees(high_street):
 def test_coincident_candidates(high_street):
     loc = Location([high_street[0]] * 3)
     assert loc.mbc_radius == 0
-    assert loc.mbc.is_empty
-    assert loc.convex_hull.geom_type == "Point"
-    assert loc.centroid.equals(Point(174.9673, -41.166847))
-    assert [len(c.location) for c in loc.clusters] == [3]
+    assert some(loc.mbc).is_empty
+    assert some(loc.convex_hull).geom_type == "Point"
+    assert some(loc.centroid).equals(Point(174.9673, -41.166847))
+    assert [len(c) for c in loc.clusters] == [3]
 
 
 def test_convex_hull_contains_all_points(high_street):
@@ -150,10 +152,10 @@ def test_convex_hull_contains_all_points(high_street):
 
 def test_concave_hull_ratio(high_street):
     loc = Location(high_street)
-    assert loc.get_concave_hull(ratio=1.0).equals_exact(loc.convex_hull, 1e-9)
+    assert some(loc.get_concave_hull(ratio=1.0)).equals_exact(loc.convex_hull, 1e-9)
     tight = loc.get_concave_hull(ratio=0.1)
-    assert tight.area <= loc.convex_hull.area + 1e-12
-    assert loc.concave_hull.equals_exact(loc.get_concave_hull(), 1e-12)
+    assert some(tight).area <= some(loc.convex_hull).area + 1e-12
+    assert some(loc.concave_hull).equals_exact(loc.get_concave_hull(), 1e-12)
 
 
 def test_default_clusters(high_street):
@@ -192,17 +194,56 @@ def test_cluster_epsilon_in_metres(high_street):
 
 def test_cluster_methods(high_street):
     loc = Location(high_street)
-    for method in ("dbscan", "mean_shift", "affinity_propagation"):
-        clusters = loc.get_clusters(method)
+    cases: list[tuple[ClusterMethod, dict[str, Any]]] = [
+        ("dbscan", {}),
+        ("dbscan", {"epsilon": 2000, "min_samples": 2}),
+        ("hierarchical", {}),
+        ("hierarchical", {"linkage": "single", "distance": 2000}),
+        ("hierarchical", {"n_clusters": 3}),
+    ]
+    for method, kwargs in cases:
+        clusters = loc.get_clusters(method, **kwargs)
         assert len(clusters) >= 1
-        assert sum(len(c.location) for c in clusters) == 7
+        assert (
+            len(clusters) + len(clusters.noise) == 7
+            or sum(map(len, clusters)) + len(clusters.noise) == 7
+        )
+    assert len(loc.get_clusters("hierarchical", n_clusters=3)) == 3
     with pytest.raises(ValueError):
-        loc.get_clusters("kmeans")
+        loc.get_clusters("kmeans")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        loc.get_clusters("dbscan", bandwidth=3)
+    with pytest.raises(ValueError):
+        _ = loc.get_clusters("hierarchical", distance=1, n_clusters=2).clusters
 
-    def custom(location, callback, **kwargs):
-        return [Cluster(0, location.centroid, callback(location.locations))]
+    def custom(X, offset=0):
+        assert X.shape == (7, 2)
+        return np.arange(len(X)) % 2 + offset
 
-    assert len(loc.get_clusters(custom)) == 1
+    assert [len(c) for c in loc.get_clusters(custom)] == [4, 3]
+    assert [len(c) for c in loc.get_clusters(custom, offset=5)] == [4, 3]
+    with pytest.raises(ValueError):
+        _ = loc.get_clusters(lambda X: np.zeros(3, dtype=np.int64)).clusters
+
+
+def test_dbscan_noise(high_street):
+    clusters = Location(high_street).get_clusters("dbscan", epsilon=1000, min_samples=2)
+    assert len(clusters) == 2
+    assert len(clusters.noise) == 3
+    labels = clusters.labels
+    assert (labels == -1).sum() == 3
+    assert sorted(set(labels.tolist())) == [-1, 0, 1]
+
+
+def test_labels_match_clusters(high_street):
+    loc = Location(high_street)
+    clusters = loc.clusters
+    for cluster in clusters:
+        members = [
+            loc.locations[i] for i in np.flatnonzero(clusters.labels == cluster.label)
+        ]
+        assert members == cluster.location.locations
+    assert len(clusters.noise) == 0
 
 
 def test_cluster_geometries(high_street):
@@ -217,15 +258,16 @@ def test_cluster_geometries(high_street):
 
 
 def test_too_few_candidates_to_cluster(high_street):
-    assert len(Location(high_street[:1]).clusters) == 0
-    assert Location(high_street[:1]).clusters.clusters == []
+    one = Location(high_street[:1]).clusters
+    assert len(one) == 1 and len(one[0]) == 1 and one.labels.tolist() == [0]
+    assert one[0].centroid.equals(Point(174.9673, -41.166847))
 
 
 def test_results_are_valid_geojson_like(high_street):
     loc = Location(high_street)
     for geom in (loc.multipoint, loc.mbc, loc.convex_hull, loc.concave_hull):
         assert shapely.is_valid(geom)
-        assert geom.__geo_interface__["type"]
+        assert some(geom).__geo_interface__["type"]
 
 
 def test_altitude_passes_through():
@@ -236,5 +278,5 @@ def test_altitude_passes_through():
         ]
     )
     loc.locations[0].point.altitude = 1.5
-    assert loc.multipoint.geoms[0].z == 1.5
-    assert loc.mbc_radius > 0
+    assert some(loc.multipoint).geoms[0].z == 1.5
+    assert some(loc.mbc_radius) > 0

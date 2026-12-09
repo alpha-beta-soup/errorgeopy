@@ -12,17 +12,19 @@ Fuzzy string matching is provided by rapidfuzz.
 .. moduleauthor Richard Law <richard.m.law@gmail.com>
 """
 
-from typing import Optional
+from __future__ import annotations
 
+from collections.abc import Iterator
+from typing import Callable
+
+from geopy.location import Location as GeopyLocation
 from rapidfuzz import fuzz, process
 from rapidfuzz.utils import default_process
 
-from errorgeopy.utils import (
-    check_addresses_exist,
-    check_location_type,
-    fuzzy_dedupe,
-    long_substr,
-)
+from errorgeopy import _utils
+from errorgeopy._utils import LocationsLike
+
+Scorer = Callable[..., float]
 
 
 class Address:
@@ -37,30 +39,29 @@ class Address:
     that consider the set of addresses as a related set.
     """
 
-    @check_location_type
-    def __init__(self, addresses=None):
-        self._addresses = list(addresses)
+    def __init__(self, addresses: LocationsLike = None) -> None:
+        self._addresses: list[GeopyLocation] = _utils.coerce_locations(addresses)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "\n".join(str(a) for a in self.addresses)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"Address({self._addresses!r})"
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._addresses)
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[GeopyLocation]:
         return iter(self._addresses)
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> GeopyLocation:
         return self._addresses[index]
 
-    def __bool__(self):
+    def __bool__(self) -> bool:
         return bool(self._addresses)
 
     @property
-    def addresses(self) -> list:
+    def addresses(self) -> list[GeopyLocation]:
         """A list of reverse geocoding results from all configured providers.
         The single central property of the Address object.
 
@@ -72,8 +73,7 @@ class Address:
         """
         return self._addresses
 
-    @check_addresses_exist
-    def dedupe(self, threshold: float = 95) -> Optional[list]:
+    def dedupe(self, threshold: float = 95) -> list[GeopyLocation]:
         """Produces a fuzzily de-duplicated version of the candidate addresses.
 
         For each address, every other address that scores at least
@@ -81,54 +81,47 @@ class Address:
         duplicate, and the longest member of each such group is kept. This
         method does not modify :code:`Address.addresses`.
 
-        Kwargs:
-            threshold (float): the score (0-100) at or above which two
-                addresses are considered duplicates. Defaults to 95, which is
-                deliberately strict: "250 Main Street" and "150 Main Street"
-                have a small edit distance but may be physically far apart.
+        Args:
+            threshold: the score (0-100) at or above which two addresses are
+                considered duplicates. Defaults to 95, which is deliberately
+                strict: "250 Main Street" and "150 Main Street" have a small
+                edit distance but may be physically far apart.
 
         Returns:
             A list of :code:`geopy.location.Location` objects (a filtered
             version of the original set, in original order).
         """
-        keep = fuzzy_dedupe([str(a) for a in self.addresses], threshold)
+        keep = _utils.fuzzy_dedupe([str(a) for a in self.addresses], threshold)
         return [self.addresses[i] for i in keep]
 
-    @check_addresses_exist
-    def longest_common_substring(self, dedupe: bool = False) -> Optional[str]:
+    def longest_common_substring(self, dedupe: bool = False) -> str:
         """Returns the longest common substring of the reverse geocoded
-        addresses. If there is no common substring, or it is only whitespace, an
-        empty string is returned.
+        addresses. If there is no common substring, or it is only whitespace, or
+        there are no addresses, an empty string is returned.
 
-        Kwargs:
-            dedupe (bool): whether to first de-duplicate the set of addresses.
+        Args:
+            dedupe: whether to first de-duplicate the set of addresses.
                 Defaults to False.
-
-        Returns:
-            str
         """
         addresses = self.dedupe() if dedupe else self.addresses
-        return long_substr([str(a) for a in addresses])
+        return _utils.longest_common_substring([str(a) for a in addresses]) or ""
 
-    @check_addresses_exist
     def extract(
-        self, expectation: str, limit: int = 4, scorer=fuzz.WRatio
-    ) -> Optional[list]:
+        self, expectation: str, limit: int = 4, scorer: Scorer = fuzz.WRatio
+    ) -> list[tuple[GeopyLocation, float]]:
         """Returns the addresses within the set of reverse geocoded addresses
         that best match an expected result, with their scores, best first.
 
         Args:
-            expectation (str): the string indicating your expected result for a
+            expectation: the string indicating your expected result for a
                 reverse geocoding operation. It should probably look like an
                 address.
-
-        Kwargs:
-            limit (int): the maximum number of distinct address strings to
-                retrieve. The returned list may be longer if several providers
-                resolved to an identical address string.
-            scorer (callable): a rapidfuzz scorer. Defaults to
-                ``rapidfuzz.fuzz.WRatio``. Strings are lower-cased and
-                stripped of punctuation before scoring.
+            limit: the maximum number of distinct address strings to retrieve.
+                The returned list may be longer if several providers resolved
+                to an identical address string.
+            scorer: a rapidfuzz scorer. Defaults to ``rapidfuzz.fuzz.WRatio``.
+                Strings are lower-cased and stripped of punctuation before
+                scoring.
 
         Returns:
             A list of ``(geopy.location.Location, score)`` tuples, where
@@ -141,7 +134,8 @@ class Address:
             processor=default_process,
             limit=limit,
         )
-        result, seen = [], set()
+        result: list[tuple[GeopyLocation, float]] = []
+        seen: set[str] = set()
         for choice, score, _ in extractions:
             if choice in seen:
                 continue

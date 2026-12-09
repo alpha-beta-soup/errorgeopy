@@ -16,41 +16,48 @@ circles and clusters is done in a local projection in metres.
 .. moduleauthor Richard Law <richard.m.law@gmail.com>
 """
 
-from functools import wraps
-from typing import Optional
+from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any, Callable, Literal, Union
+
+import numpy as np
 import shapely
 from geopy.location import Location as GeopyLocation
-from shapely.geometry import GeometryCollection, MultiPoint, Point
+from geopy.point import Point as GeopyPoint
+from numpy.typing import NDArray
+from shapely.geometry import GeometryCollection, MultiPoint, Point, Polygon
+from shapely.geometry.base import BaseGeometry
 
-from errorgeopy import utils
+from errorgeopy import _clustering, _utils
+from errorgeopy._utils import CoordinateTransform, LocationsLike
+
+ClusterMethodName = Literal["dbscan", "hierarchical"]
+ClusterFunction = Callable[[NDArray[np.float64]], NDArray[np.int64]]
+ClusterMethod = Union[ClusterMethodName, ClusterFunction]
+"""How to cluster: the name of a built-in method, or a function taking an
+``(n, 2)`` array of coordinates in metres and returning ``(n,)`` integer
+labels, with ``-1`` for noise."""
 
 
-def _check_points_exist(func):
-    """Returns None if the Location has no candidate points."""
+@dataclass(frozen=True)
+class Cluster:
+    """One cluster of candidate locations.
 
-    @wraps(func)
-    def inner(self, *args, **kwargs):
-        if not self.points:
-            return None
-        return func(self, *args, **kwargs)
+    Attributes:
+        label: the id of the cluster; 0 is the largest cluster.
+        centroid: the member of the cluster nearest to the cluster's geometric
+            centre, in WGS84 coordinates.
+        location: the members of the cluster.
+    """
 
-    return inner
+    label: int
+    centroid: Point
+    location: Location
 
-
-def _check_minimum(n):
-    """Returns None if the Location has fewer than ``n`` candidates."""
-
-    def decorator(func):
-        @wraps(func)
-        def inner(self, *args, **kwargs):
-            if len(self) < n:
-                return None
-            return func(self, *args, **kwargs)
-
-        return inner
-
-    return decorator
+    def __len__(self) -> int:
+        return len(self.location)
 
 
 class Location:
@@ -64,70 +71,65 @@ class Location:
     metres, and are returned in WGS84 longitude/latitude.
     """
 
-    @utils.check_location_type
-    def __init__(self, locations=None):
-        self._locations = list(locations)
-        self._cache = {}
+    def __init__(self, locations: LocationsLike = None) -> None:
+        self._locations: list[GeopyLocation] = _utils.coerce_locations(locations)
+        self._cache: dict[str, Any] = {}
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "\n".join(self.addresses)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"Location({self._locations!r})"
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> GeopyLocation:
         return self._locations[index]
 
-    def __setitem__(self, index, value):
+    def __setitem__(self, index: int, value: GeopyLocation) -> None:
         if not isinstance(value, GeopyLocation):
             raise TypeError("Location members must be geopy.location.Location")
         self._locations[index] = value
         self._cache.clear()
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[GeopyLocation]:
         return iter(self._locations)
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
         if not isinstance(other, Location):
             return NotImplemented
         return self.locations == other.locations
 
-    def __ne__(self, other):
-        result = self.__eq__(other)
-        return result if result is NotImplemented else not result
-
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._locations)
 
-    def __bool__(self):
+    def __bool__(self) -> bool:
         return bool(self._locations)
 
     @property
-    def __geo_interface__(self):
+    def __geo_interface__(self) -> dict[str, Any]:
         mp = self.multipoint
-        return (mp if mp is not None else MultiPoint()).__geo_interface__
-
-    def _polygonisable(self) -> bool:
-        return len(self._locations) > 1
+        result: dict[str, Any] = (
+            mp if mp is not None else MultiPoint()
+        ).__geo_interface__
+        return result
 
     # ------------------------------------------------------------------ #
     # Raw members
     # ------------------------------------------------------------------ #
 
     @property
-    def locations(self) -> list:
+    def locations(self) -> list[GeopyLocation]:
         """The sequence of ``geopy.location.Location`` objects."""
         return self._locations
 
     @property
-    def addresses(self) -> list:
+    def addresses(self) -> list[str]:
         """``geopy.location.Location.address`` for all candidates, as a list
         of strings.
         """
         return [loc.address for loc in self._locations]
 
     @property
-    def points(self) -> list:
+    def points(self) -> list[GeopyPoint]:
         """A list of ``geopy.point.Point`` objects representing the candidate
         locations. These are geodetic points, with latitude, longitude, and
         altitude (in kilometres, when supported by providers; defaults to 0).
@@ -138,34 +140,31 @@ class Location:
     # Projection
     # ------------------------------------------------------------------ #
 
-    def _projection(self):
+    def _projection(self) -> tuple[CoordinateTransform, CoordinateTransform]:
         """``(forward, inverse)`` functions between WGS84 and a local
         azimuthal equidistant projection centred on the candidates.
         """
         if "projection" not in self._cache:
             lons = [p.longitude for p in self.points]
             lats = [p.latitude for p in self.points]
-            crs = utils.local_crs(sum(lons) / len(lons), sum(lats) / len(lats))
-            self._cache["projection"] = utils.projection_functions(crs)
-        return self._cache["projection"]
+            crs = _utils.local_crs(sum(lons) / len(lons), sum(lats) / len(lats))
+            self._cache["projection"] = _utils.projection_functions(crs)
+        forward, inverse = self._cache["projection"]
+        return forward, inverse
 
-    def _to_local(self, geom):
-        return utils.project(geom, self._projection()[0])
+    def _to_local(self, geom: _utils.Geometry) -> _utils.Geometry:
+        return _utils.project(geom, self._projection()[0])
 
-    def _to_wgs84(self, geom):
-        return utils.project(geom, self._projection()[1])
+    def _to_wgs84(self, geom: _utils.Geometry) -> _utils.Geometry:
+        return _utils.project(geom, self._projection()[1])
 
-    def _shapely_points(self) -> list:
+    def _shapely_points(self) -> list[Point]:
         """Candidate points as 3D ``shapely.geometry.Point`` objects in
         WGS84 (x=longitude, y=latitude, z=altitude).
         """
-        return utils.array_geopy_points_to_shapely_points(self.points)
+        return _utils.geopy_points_to_shapely_points(self.points)
 
-    def _tuple_points(self) -> list:
-        """Candidate points as (longitude, latitude, altitude) tuples."""
-        return utils.array_geopy_points_to_xyz_tuples(self.points)
-
-    def _projected_points(self) -> list:
+    def _projected_points(self) -> list[Point]:
         """Candidate points as 2D ``shapely.geometry.Point`` objects in the
         local projection, in metres.
         """
@@ -173,91 +172,112 @@ class Location:
             self._cache["projected"] = [
                 self._to_local(Point(p.longitude, p.latitude)) for p in self.points
             ]
-        return self._cache["projected"]
+        projected: list[Point] = self._cache["projected"]
+        return projected
+
+    def _projected_xy(self) -> NDArray[np.float64]:
+        """Candidate points as an ``(n, 2)`` array in the local projection,
+        in metres.
+        """
+        return _utils.xy_array(self._projected_points())
 
     # ------------------------------------------------------------------ #
     # Geometry
     # ------------------------------------------------------------------ #
 
     @property
-    @_check_points_exist
-    def multipoint(self) -> Optional[MultiPoint]:
-        """A ``shapely.geometry.MultiPoint`` of the candidates, in WGS84."""
+    def multipoint(self) -> MultiPoint | None:
+        """A ``shapely.geometry.MultiPoint`` of the candidates, in WGS84, or
+        None if there are no candidates.
+        """
+        if not self._locations:
+            return None
         return MultiPoint(self._shapely_points())
 
     @property
-    @_check_points_exist
-    def centroid(self) -> Optional[Point]:
+    def centroid(self) -> Point | None:
         """A ``shapely.geometry.Point`` at the geometric centre of all
-        candidates, computed in metres and returned in WGS84.
+        candidates, computed in metres and returned in WGS84, or None if
+        there are no candidates.
         """
+        if not self._locations:
+            return None
         return self._to_wgs84(MultiPoint(self._projected_points()).centroid)
 
     @property
-    @_check_points_exist
-    def most_central_location(self) -> Optional[Point]:
+    def most_central_location(self) -> Point | None:
         """A ``shapely.geometry.Point`` representing the candidate that is
-        nearest to the geometric centre of all of the candidates.
+        nearest to the geometric centre of all of the candidates, or None if
+        there are no candidates.
         """
+        if not self._locations:
+            return None
         projected = self._projected_points()
-        index = utils.index_of_nearest(projected, MultiPoint(projected).centroid)
+        index = _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
         return self._shapely_points()[index]
 
     @property
-    @_check_minimum(2)
-    def mbc(self):
+    def mbc(self) -> Polygon | None:
         """The minimum bounding circle of the candidates as a
         ``shapely.geometry.Polygon`` in WGS84. Needs at least two candidates,
         or else this property is None. If all candidates coincide the result
         is an empty polygon (see :attr:`mbc_radius`, which is then 0).
         """
+        if len(self) < 2:
+            return None
         circle = shapely.minimum_bounding_circle(MultiPoint(self._projected_points()))
-        return self._to_wgs84(circle)
+        return self._to_wgs84(Polygon(circle))
 
     @property
-    @_check_minimum(2)
-    def mbc_radius(self) -> Optional[float]:
+    def mbc_radius(self) -> float | None:
         """The radius in metres of the minimum bounding circle of the
         candidates: a single-number summary of how far apart the geocoders'
         answers are. Needs at least two candidates, or else None.
         """
+        if len(self) < 2:
+            return None
         return float(
             shapely.minimum_bounding_radius(MultiPoint(self._projected_points()))
         )
 
     @property
-    @_check_minimum(4)
-    def concave_hull(self):
+    def concave_hull(self) -> BaseGeometry | None:
         """A concave hull of the candidates as a ``shapely.geometry.Polygon``
         in WGS84, using the default ``ratio`` of :meth:`get_concave_hull`.
         Needs at least four candidates, or else this property is None.
         """
         return self.get_concave_hull()
 
-    @_check_minimum(4)
-    def get_concave_hull(self, ratio: float = 0.3, allow_holes: bool = False):
+    def get_concave_hull(
+        self, ratio: float = 0.3, allow_holes: bool = False
+    ) -> BaseGeometry | None:
         """A concave hull of the candidates as a ``shapely.geometry.Polygon``
         in WGS84, computed with ``shapely.concave_hull`` in the local
-        projection. Needs at least four candidates, or else returns None.
+        projection. Needs at least four candidates, or else returns None. If
+        the candidates are collinear the result degenerates to a
+        ``LineString``.
 
-        Kwargs:
-            ratio (float): between 0 and 1. Higher values are closer to the
-                convex hull; 1 is the convex hull. Defaults to 0.3.
-            allow_holes (bool): whether the hull may contain holes.
+        Args:
+            ratio: between 0 and 1. Higher values are closer to the convex
+                hull; 1 is the convex hull. Defaults to 0.3.
+            allow_holes: whether the hull may contain holes.
         """
+        if len(self) < 4:
+            return None
         hull = shapely.concave_hull(
             MultiPoint(self._projected_points()), ratio=ratio, allow_holes=allow_holes
         )
         return self._to_wgs84(hull)
 
     @property
-    @_check_minimum(3)
-    def convex_hull(self):
+    def convex_hull(self) -> BaseGeometry | None:
         """A convex hull of the candidates as a ``shapely.geometry.Polygon``
         in WGS84. Needs at least three candidates, or else this property is
         None. If the candidates are collinear the result degenerates to a
-        ``LineString``.
+        ``LineString``, and if they coincide, to a ``Point``.
         """
+        if len(self) < 3:
+            return None
         return self._to_wgs84(MultiPoint(self._projected_points()).convex_hull)
 
     # ------------------------------------------------------------------ #
@@ -265,8 +285,7 @@ class Location:
     # ------------------------------------------------------------------ #
 
     @property
-    @_check_points_exist
-    def clusters(self) -> "Optional[LocationClusters]":
+    def clusters(self) -> LocationClusters:
         """Clusters identified in the candidates with the default method
         (DBSCAN, 1 km neighbourhood), as an
         ``errorgeopy.location.LocationClusters`` object. See
@@ -274,19 +293,54 @@ class Location:
         """
         return LocationClusters(self)
 
-    @_check_points_exist
-    def get_clusters(self, method="dbscan", **kwargs) -> "Optional[LocationClusters]":
+    def get_clusters(
+        self, method: ClusterMethod = "dbscan", **kwargs: Any
+    ) -> LocationClusters:
         """Clusters identified in the candidates, as an
         ``errorgeopy.location.LocationClusters`` object.
 
-        Kwargs:
-            method (str or callable): ``"dbscan"`` (default),
-                ``"mean_shift"``, ``"affinity_propagation"``, or a callable
-                with the signature of ``errorgeopy.utils.dbscan``.
-            Remaining keyword arguments are passed to the clustering function;
-            distances are in metres (e.g. ``epsilon=500`` for DBSCAN).
+        Args:
+            method: ``"dbscan"`` (default), ``"hierarchical"``, or a function
+                taking an ``(n, 2)`` array of coordinates in metres and
+                returning ``(n,)`` integer labels, ``-1`` for noise.
+            **kwargs: passed to the clustering function. Distances are in
+                metres. For ``"dbscan"``: ``epsilon`` (default 1000) and
+                ``min_samples`` (default 1). For ``"hierarchical"``:
+                ``linkage`` (default ``"complete"``) and either ``distance``
+                (default 1000) or ``n_clusters``.
         """
         return LocationClusters(self, method=method, **kwargs)
+
+
+def _resolve_method(method: ClusterMethod, kwargs: dict[str, Any]) -> ClusterFunction:
+    """Turns a method name plus keyword arguments into a labelling function
+    over an ``(n, 2)`` array, validating the name eagerly."""
+    if callable(method):
+        return lambda X: method(X, **kwargs)
+    if method == "dbscan":
+        eps = float(kwargs.pop("epsilon", 1000.0))
+        min_samples = int(kwargs.pop("min_samples", 1))
+        _reject_unknown(kwargs, "dbscan")
+        return lambda X: _clustering.dbscan_labels(X, eps, min_samples)
+    if method == "hierarchical":
+        link = kwargs.pop("linkage", "complete")
+        distance = kwargs.pop("distance", None)
+        n_clusters = kwargs.pop("n_clusters", None)
+        if distance is None and n_clusters is None:
+            distance = 1000.0
+        _reject_unknown(kwargs, "hierarchical")
+        return lambda X: _clustering.hierarchical_labels(
+            X, method=link, distance=distance, n_clusters=n_clusters
+        )
+    raise ValueError(
+        f"unknown clustering method {method!r}; choose 'dbscan', 'hierarchical' "
+        "or pass a function"
+    )
+
+
+def _reject_unknown(kwargs: dict[str, Any], method: str) -> None:
+    if kwargs:
+        raise TypeError(f"unexpected arguments for {method!r}: {sorted(kwargs)}")
 
 
 class LocationClusters:
@@ -296,30 +350,33 @@ class LocationClusters:
     query.
     """
 
-    def __init__(self, location: Location, method="dbscan", **kwargs):
+    def __init__(
+        self, location: Location, method: ClusterMethod = "dbscan", **kwargs: Any
+    ) -> None:
         self._location = location
-        self._method = utils.resolve_cluster_method(method)
-        self._kwargs = kwargs
-        self._clusters = None
+        self._labeller = _resolve_method(method, dict(kwargs))
+        self._labels: NDArray[np.int64] | None = None
+        self._clusters: list[Cluster] | None = None
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.clusters)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "\n".join(str(c.location) for c in self.clusters)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"LocationClusters({self.clusters!r})"
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> Cluster:
         return self.clusters[index]
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Cluster]:
         return iter(self.clusters)
 
     @property
-    def __geo_interface__(self):
-        return self.geometry_collection.__geo_interface__
+    def __geo_interface__(self) -> dict[str, Any]:
+        result: dict[str, Any] = self.geometry_collection.__geo_interface__
+        return result
 
     @property
     def location(self) -> Location:
@@ -327,19 +384,37 @@ class LocationClusters:
         return self._location
 
     @property
-    def clusters(self) -> list:
-        """A list of ``errorgeopy.utils.Cluster`` named tuples, largest
-        cluster first. May be empty if no clusters can be determined (fewer
-        than two candidates).
+    def labels(self) -> NDArray[np.int64]:
+        """The cluster label of each candidate, in candidate order; ``-1`` is
+        noise. Labels are 0 for the largest cluster, 1 for the next, and so
+        on.
+        """
+        if self._labels is None:
+            self._compute()
+        assert self._labels is not None
+        return self._labels
+
+    @property
+    def clusters(self) -> list[Cluster]:
+        """A list of :class:`Cluster` objects, largest cluster first. Empty
+        if there are fewer than two candidates.
         """
         if self._clusters is None:
-            if len(self._location) < 2:
-                self._clusters = []
-            else:
-                self._clusters = utils.get_clusters(
-                    self._location, Location, method=self._method, **self._kwargs
-                )
+            self._compute()
+        assert self._clusters is not None
         return self._clusters
+
+    @property
+    def noise(self) -> Location:
+        """The candidates that belong to no cluster (only possible with DBSCAN
+        and ``min_samples`` above 1).
+        """
+        members = [
+            loc
+            for loc, label in zip(self._location.locations, self.labels)
+            if label == -1
+        ]
+        return Location(members)
 
     @property
     def geometry_collection(self) -> GeometryCollection:
@@ -352,3 +427,50 @@ class LocationClusters:
         cluster).
         """
         return MultiPoint([c.centroid for c in self.clusters])
+
+    def _compute(self) -> None:
+        location = self._location
+        n = len(location)
+        if n < 2:
+            self._labels = np.full(n, -1 if n == 0 else 0, dtype=np.int64)
+            self._clusters = (
+                [
+                    Cluster(
+                        0, location.most_central_location, Location(location.locations)
+                    )
+                ]
+                if n == 1 and location.most_central_location is not None
+                else []
+            )
+            return
+        raw = np.asarray(self._labeller(location._projected_xy()), dtype=np.int64)
+        if raw.shape != (n,):
+            raise ValueError(
+                f"clustering function returned shape {raw.shape}, expected ({n},)"
+            )
+        groups: dict[int, list[int]] = {}
+        for i, label in enumerate(raw.tolist()):
+            if label != -1:
+                groups.setdefault(label, []).append(i)
+        ordered = sorted(groups.values(), key=lambda idx: (-len(idx), idx[0]))
+        labels = np.full(n, -1, dtype=np.int64)
+        projected = location._projected_points()
+        shapely_points = location._shapely_points()
+        clusters: list[Cluster] = []
+        for new_label, members in enumerate(ordered):
+            labels[members] = new_label
+            member_points = [projected[i] for i in members]
+            central = members[
+                _utils.index_of_nearest(
+                    member_points, MultiPoint(member_points).centroid
+                )
+            ]
+            clusters.append(
+                Cluster(
+                    label=new_label,
+                    centroid=shapely_points[central],
+                    location=Location([location.locations[i] for i in members]),
+                )
+            )
+        self._labels = labels
+        self._clusters = clusters

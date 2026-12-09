@@ -20,11 +20,11 @@ def test_construction(petone):
         Address(["x"])
 
 
-def test_empty_address_methods_return_none():
+def test_empty_address_methods_return_empty():
     addr = Address()
-    assert addr.dedupe() is None
-    assert addr.longest_common_substring() is None
-    assert addr.extract("anything") is None
+    assert addr.dedupe() == []
+    assert addr.longest_common_substring() == ""
+    assert addr.extract("anything") == []
     assert str(addr) == ""
 
 
