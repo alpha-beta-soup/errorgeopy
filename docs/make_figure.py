@@ -101,12 +101,12 @@ def main(argv: list[str]) -> int:
     mbc, convex, concave, centroid = (
         location.mbc,
         location.convex_hull,
-        location.get_concave_hull(ratio=RATIO),
+        location.concave_hull(ratio=RATIO),
         location.centroid,
     )
     assert mbc is not None and convex is not None
     assert concave is not None and centroid is not None
-    clusters = location.get_clusters(epsilon=EPSILON)
+    clusters = location.clusters(epsilon=EPSILON)
     labels = clusters.labels.tolist()
     radius = location.mbc_radius or 0.0
 

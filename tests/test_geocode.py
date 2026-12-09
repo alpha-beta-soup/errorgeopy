@@ -5,6 +5,7 @@ from typing import Any
 import numpy as np
 import pytest
 import shapely
+from pyproj import Geod
 from shapely.geometry import GeometryCollection, MultiPoint, Point, Polygon
 
 from errorgeopy import Candidate, Cluster, ClusterMethod, Geocode, GeocodeClusters
@@ -20,11 +21,11 @@ def test_empty_location_properties_are_none():
     assert loc.mbc is None
     assert loc.mbc_radius is None
     assert loc.convex_hull is None
-    assert loc.concave_hull is None
-    assert loc.get_concave_hull() is None
-    assert len(loc.clusters) == 0
-    assert loc.clusters.labels.tolist() == []
-    assert len(loc.get_clusters()) == 0
+    assert loc.concave_hull() is None
+    assert loc.concave_hull() is None
+    assert len(loc.clusters()) == 0
+    assert loc.clusters().labels.tolist() == []
+    assert len(loc.clusters()) == 0
     assert loc.__geo_interface__["type"] == "FeatureCollection"
 
 
@@ -62,15 +63,60 @@ def test_minimum_candidates_for_geometry(high_street):
     assert one.mbc is None
     assert one.mbc_radius is None
     assert one.convex_hull is None
-    assert one.concave_hull is None
+    assert one.concave_hull() is None
     two = Geocode(high_street[:2])
     assert isinstance(two.mbc, Polygon)
     assert two.convex_hull is None
     three = Geocode(high_street[:3])
     assert isinstance(three.convex_hull, Polygon)
-    assert three.concave_hull is None
+    assert three.concave_hull() is None
     four = Geocode(high_street[:4])
-    assert isinstance(four.concave_hull, Polygon)
+    assert isinstance(four.concave_hull(), Polygon)
+
+
+def test_medoid_distances(high_street):
+    loc = Geocode(high_street)
+    distances = loc.medoid_distances
+    assert len(distances) == 7
+    assert distances[high_street.index(some(loc.medoid))] == 0
+    assert all(d >= 0 for d in distances)
+    # distances in the local projection agree with geodesic distances
+    geod = Geod(ellps="WGS84")
+    medoid = some(loc.medoid).point
+    for c, d in zip(high_street, distances):
+        _, _, expected = geod.inv(
+            medoid.longitude, medoid.latitude, c.point.longitude, c.point.latitude
+        )
+        assert d == pytest.approx(expected, rel=1e-3, abs=1)
+    assert Geocode().medoid_distances == []
+    assert Geocode(high_street[:1]).medoid_distances == [0]
+
+
+def test_agreement(high_street):
+    loc = Geocode(high_street)
+    assert loc.agreement(10) == pytest.approx(1 / 7), "nobody agrees"
+    assert loc.agreement(50_000) == 1.0, "everybody agrees"
+    # the medoid is Boulcott; Central and Lower Hutt 5010 are 1.2-1.3 km
+    # from it, Avalon and Petone 3-3.6 km, Taita and Manor Park 5.6-5.9 km
+    assert loc.agreement() == some(loc.agreement(1000)) == pytest.approx(1 / 7)
+    assert loc.agreement(1500) == pytest.approx(3 / 7)
+    assert loc.agreement(4000) == pytest.approx(5 / 7)
+    assert (
+        some(loc.agreement(500))
+        <= some(loc.agreement(1500))
+        <= some(loc.agreement(5000))
+    )
+    # consistent with the medoid distances
+    assert loc.agreement(1500) == sum(d <= 1500 for d in loc.medoid_distances) / 7
+    assert Geocode().agreement() is None
+    assert Geocode(high_street[:1]).agreement() is None
+    assert Geocode([high_street[0]] * 3).agreement(0) == 1.0
+    with pytest.raises(ValueError):
+        loc.agreement(-1)
+    # composes with the other views
+    assert some(loc.first_choices().agreement(2000)) == pytest.approx(2 / 4)
+    assert some(loc.first_choices().agreement(3000)) == pytest.approx(3 / 4)
+    assert isinstance(loc.clusters()[0].members.agreement(1), float)
 
 
 def test_mbc_radius_is_metres(high_street):
@@ -99,7 +145,7 @@ def test_coincident_candidates(high_street):
     assert some(loc.mbc).is_empty
     assert some(loc.convex_hull).geom_type == "Point"
     assert some(loc.centroid).equals(Point(174.9673, -41.166847))
-    assert [len(c) for c in loc.clusters] == [3]
+    assert [len(c) for c in loc.clusters()] == [3]
 
 
 def test_convex_hull_contains_all_points(high_street):
@@ -111,15 +157,15 @@ def test_convex_hull_contains_all_points(high_street):
 
 def test_concave_hull_ratio(high_street):
     loc = Geocode(high_street)
-    assert some(loc.get_concave_hull(ratio=1.0)).equals_exact(loc.convex_hull, 1e-9)
-    tight = loc.get_concave_hull(ratio=0.1)
+    assert some(loc.concave_hull(ratio=1.0)).equals_exact(loc.convex_hull, 1e-9)
+    tight = loc.concave_hull(ratio=0.1)
     assert some(tight).area <= some(loc.convex_hull).area + 1e-12
-    assert some(loc.concave_hull).equals_exact(loc.get_concave_hull(), 1e-12)
+    assert some(loc.concave_hull()).equals_exact(loc.concave_hull(), 1e-12)
 
 
 def test_default_clusters(high_street):
     loc = Geocode(high_street)
-    clusters = loc.clusters
+    clusters = loc.clusters()
     assert isinstance(clusters, GeocodeClusters)
     assert clusters.geocode is loc
     assert len(clusters) == len(clusters.clusters)
@@ -139,7 +185,7 @@ def test_default_clusters(high_street):
 
 
 def test_cluster_provenance(high_street):
-    clusters = Geocode(high_street).get_clusters(epsilon=2000)
+    clusters = Geocode(high_street).clusters(epsilon=2000)
     # Boulcott (Nominatim), Lower Hutt 5010 (ArcGIS) and Central (Photon) are
     # within 2 km of each other: three providers agree.
     agreeing = clusters[0]
@@ -150,7 +196,7 @@ def test_cluster_provenance(high_street):
 
 
 def test_cluster_properties(high_street):
-    cluster = Geocode(high_street).clusters[0]
+    cluster = Geocode(high_street).clusters()[0]
     assert isinstance(cluster.centroid, Point)
     assert cluster.centroid.equals(some(cluster.members.centroid))
     assert isinstance(cluster.medoid, Candidate)
@@ -161,7 +207,7 @@ def test_cluster_properties(high_street):
 
 
 def test_cluster_medoid_is_a_member(high_street):
-    for cluster in Geocode(high_street).clusters:
+    for cluster in Geocode(high_street).clusters():
         assert any(
             cluster.medoid.geometry.equals(p) for p in cluster.members._shapely_points()
         )
@@ -169,8 +215,8 @@ def test_cluster_medoid_is_a_member(high_street):
 
 def test_cluster_epsilon_in_metres(high_street):
     loc = Geocode(high_street)
-    assert [len(c.members) for c in loc.get_clusters(epsilon=10)] == [1] * 7
-    assert [len(c.members) for c in loc.get_clusters(epsilon=50_000)] == [7]
+    assert [len(c.members) for c in loc.clusters(epsilon=10)] == [1] * 7
+    assert [len(c.members) for c in loc.clusters(epsilon=50_000)] == [7]
 
 
 def test_cluster_methods(high_street):
@@ -183,32 +229,32 @@ def test_cluster_methods(high_street):
         ("hierarchical", {"n_clusters": 3}),
     ]
     for method, kwargs in cases:
-        clusters = loc.get_clusters(method, **kwargs)
+        clusters = loc.clusters(method, **kwargs)
         assert len(clusters) >= 1
         assert (
             len(clusters) + len(clusters.noise) == 7
             or sum(map(len, clusters)) + len(clusters.noise) == 7
         )
-    assert len(loc.get_clusters("hierarchical", n_clusters=3)) == 3
+    assert len(loc.clusters("hierarchical", n_clusters=3)) == 3
     with pytest.raises(ValueError):
-        loc.get_clusters("kmeans")  # type: ignore[arg-type]
+        loc.clusters("kmeans")  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        loc.get_clusters("dbscan", bandwidth=3)
+        loc.clusters("dbscan", bandwidth=3)
     with pytest.raises(ValueError):
-        _ = loc.get_clusters("hierarchical", distance=1, n_clusters=2).clusters
+        _ = loc.clusters("hierarchical", distance=1, n_clusters=2).clusters
 
     def custom(X, offset=0):
         assert X.shape == (7, 2)
         return np.arange(len(X)) % 2 + offset
 
-    assert [len(c) for c in loc.get_clusters(custom)] == [4, 3]
-    assert [len(c) for c in loc.get_clusters(custom, offset=5)] == [4, 3]
+    assert [len(c) for c in loc.clusters(custom)] == [4, 3]
+    assert [len(c) for c in loc.clusters(custom, offset=5)] == [4, 3]
     with pytest.raises(ValueError):
-        _ = loc.get_clusters(lambda X: np.zeros(3, dtype=np.int64)).clusters
+        _ = loc.clusters(lambda X: np.zeros(3, dtype=np.int64)).clusters
 
 
 def test_dbscan_noise(high_street):
-    clusters = Geocode(high_street).get_clusters("dbscan", epsilon=1000, min_samples=2)
+    clusters = Geocode(high_street).clusters("dbscan", epsilon=1000, min_samples=2)
     assert len(clusters) == 2
     assert len(clusters.noise) == 3
     labels = clusters.labels
@@ -218,7 +264,7 @@ def test_dbscan_noise(high_street):
 
 def test_labels_match_clusters(high_street):
     loc = Geocode(high_street)
-    clusters = loc.clusters
+    clusters = loc.clusters()
     for cluster in clusters:
         members = [
             loc.candidates[i] for i in np.flatnonzero(clusters.labels == cluster.label)
@@ -228,7 +274,7 @@ def test_labels_match_clusters(high_street):
 
 
 def test_cluster_geometries(high_street):
-    clusters = Geocode(high_street).clusters
+    clusters = Geocode(high_street).clusters()
     assert isinstance(clusters.geometry_collection, GeometryCollection)
     assert len(clusters.geometry_collection.geoms) == len(clusters)
     assert isinstance(clusters.cluster_centres, MultiPoint)
@@ -239,7 +285,7 @@ def test_cluster_geometries(high_street):
 
 
 def test_cluster_geojson(high_street):
-    clusters = Geocode(high_street).get_clusters(epsilon=1000, min_samples=2)
+    clusters = Geocode(high_street).clusters(epsilon=1000, min_samples=2)
     fc = clusters.__geo_interface__
     assert fc["type"] == "FeatureCollection"
     assert len(fc["features"]) == 7
@@ -254,7 +300,7 @@ def test_cluster_geojson(high_street):
 
 
 def test_too_few_candidates_to_cluster(high_street):
-    one = Geocode(high_street[:1]).clusters
+    one = Geocode(high_street[:1]).clusters()
     assert len(one) == 1 and len(one[0]) == 1 and one.labels.tolist() == [0]
     assert one[0].centroid.equals(Point(174.9673, -41.166847))
     assert one[0].medoid is high_street[0]
@@ -262,7 +308,7 @@ def test_too_few_candidates_to_cluster(high_street):
 
 def test_results_are_valid_geojson_like(high_street):
     loc = Geocode(high_street)
-    for geom in (loc.multipoint, loc.mbc, loc.convex_hull, loc.concave_hull):
+    for geom in (loc.multipoint, loc.mbc, loc.convex_hull, loc.concave_hull()):
         assert shapely.is_valid(geom)
         assert some(geom).__geo_interface__["type"]
 

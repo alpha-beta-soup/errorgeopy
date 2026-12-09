@@ -44,9 +44,14 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     and address properties), on Geocode and ReverseGeocode (a
     FeatureCollection) and on GeocodeClusters (a FeatureCollection with a
     cluster label per feature); to_geojson() serialises them.
-  - New: Geocode.mbc_radius (metres), Geocode.get_concave_hull(ratio),
-    Geocode.get_clusters(method, **kwargs), iteration over Geocode,
-    ReverseGeocode and GeocodeClusters.
+  - Agreement score. Geocode.agreement(distance) is the share of candidates
+    within distance metres of the medoid, a dimensionless companion to
+    mbc_radius; Geocode.medoid_distances gives the distances it is built from.
+  - New: Geocode.mbc_radius (metres), iteration over Geocode, ReverseGeocode
+    and GeocodeClusters. Anything that takes parameters is a method, and
+    anything that does not is a property: concave_hull(ratio, allow_holes)
+    and clusters(method, **kwargs) are methods, and the get_concave_hull and
+    get_clusters names are gone.
   - Concave hulls and minimum bounding circles now use Shapely's built-ins.
     The vendored GPL smallestenclosingcircle module and the custom Delaunay
     alpha-shape code are removed. utils is now the private module _utils.
@@ -65,7 +70,7 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
   - ReverseGeocode.extract() scores are floats; empty ReverseGeocode methods
     return empty values rather than None; the never-implemented
     longest_common_sequence, regex, parse and tag stubs are removed.
-  - Geocode.clusters always returns a GeocodeClusters (empty for no
+  - Geocode.clusters() always returns a GeocodeClusters (empty for no
     candidates); equality compares length as well as members.
 v1.0.1, 2017-04-11 -- Bug fixes; expanded test coverage.
 v1.0.0, 2016-10-30 -- Packaging.

@@ -47,10 +47,13 @@ class Geocode(CandidateCollection):
     :class:`~errorgeopy.Candidate` objects, one per answer per provider, with
     ways to measure how far apart the answers are.
 
-    Geometric properties (``centroid``, ``mbc``, ``convex_hull``,
-    ``concave_hull``, ``clusters``) are computed in a local azimuthal
-    equidistant projection centred on the candidates, so distances are in
-    metres, and are returned in WGS84 longitude/latitude.
+    Geometry (``centroid``, ``mbc``, ``convex_hull``, ``concave_hull()``,
+    ``clusters()``) is computed in a local azimuthal equidistant projection
+    centred on the candidates, so distances are in metres, and is returned
+    in WGS84 longitude/latitude. Anything that takes parameters is a method;
+    anything that does not is a property. :attr:`mbc_radius`
+    (metres) and :meth:`agreement` (a share between 0 and 1) summarise the
+    disagreement as single numbers.
     """
 
     def __init__(self, candidates: CandidatesLike = None) -> None:
@@ -139,6 +142,43 @@ class Geocode(CandidateCollection):
         return self._candidates[index]
 
     @property
+    def medoid_distances(self) -> list[float]:
+        """The distance in metres from each candidate to the :attr:`medoid`,
+        in candidate order (so the medoid's own entry is 0). Empty if there
+        are no candidates.
+        """
+        if not self._candidates:
+            return []
+        projected = self._projected_points()
+        centre = projected[
+            _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
+        ]
+        return [float(centre.distance(p)) for p in projected]
+
+    def agreement(self, distance: float = 1000.0) -> float | None:
+        """How much the candidates agree, as the share of them that lie
+        within ``distance`` metres of the :attr:`medoid`: 1 when every answer
+        is within that distance of the most central one, down to ``1 / n``
+        when none of the others is. A dimensionless companion to
+        :attr:`mbc_radius`. Needs at least two candidates, or else None.
+
+        When some providers return several results, measure agreement among
+        their first choices so that each provider counts once::
+
+            result.first_choices().agreement(500)
+
+        Args:
+            distance: the radius in metres within which two answers are
+                taken to agree. Defaults to 1000, as for :meth:`clusters`.
+        """
+        if len(self) < 2:
+            return None
+        if distance < 0:
+            raise ValueError("distance must be non-negative")
+        distances = self.medoid_distances
+        return sum(d <= distance for d in distances) / len(distances)
+
+    @property
     def mbc(self) -> Polygon | None:
         """The minimum bounding circle of the candidates as a
         ``shapely.geometry.Polygon`` in WGS84. Needs at least two candidates,
@@ -162,15 +202,7 @@ class Geocode(CandidateCollection):
             shapely.minimum_bounding_radius(MultiPoint(self._projected_points()))
         )
 
-    @property
-    def concave_hull(self) -> BaseGeometry | None:
-        """A concave hull of the candidates as a ``shapely.geometry.Polygon``
-        in WGS84, using the default ``ratio`` of :meth:`get_concave_hull`.
-        Needs at least four candidates, or else this property is None.
-        """
-        return self.get_concave_hull()
-
-    def get_concave_hull(
+    def concave_hull(
         self, ratio: float = 0.3, allow_holes: bool = False
     ) -> BaseGeometry | None:
         """A concave hull of the candidates as a ``shapely.geometry.Polygon``
@@ -206,19 +238,12 @@ class Geocode(CandidateCollection):
     # Clustering
     # ------------------------------------------------------------------ #
 
-    @property
-    def clusters(self) -> GeocodeClusters:
-        """Clusters identified in the candidates with the default method
-        (DBSCAN, 1 km neighbourhood), as a :class:`GeocodeClusters` object.
-        See :meth:`get_clusters` to choose the method or its parameters.
-        """
-        return GeocodeClusters(self)
-
-    def get_clusters(
+    def clusters(
         self, method: ClusterMethod = "dbscan", **kwargs: Any
     ) -> GeocodeClusters:
         """Clusters identified in the candidates, as a
-        :class:`GeocodeClusters` object.
+        :class:`GeocodeClusters` object. With no arguments: DBSCAN with a
+        1 km neighbourhood.
 
         Args:
             method: ``"dbscan"`` (default), ``"hierarchical"``, or a function

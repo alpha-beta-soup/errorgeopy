@@ -20,9 +20,10 @@ Quick start
 
    result.multipoint       # every provider's answer, WGS84
    result.mbc_radius       # how far apart they are, in metres
+   result.agreement(500)   # share of answers within 500 m of the medoid
    result.at_least(Precision.STREET).mbc_radius  # ... ignoring vague answers
    result.convex_hull      # polygon of disagreement
-   for cluster in result.clusters:
+   for cluster in result.clusters():
        print(cluster.label, cluster.providers, cluster.medoid)
 
 Contents

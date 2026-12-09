@@ -386,7 +386,7 @@ def some_radius(g: Geocode) -> float:
 def test_cluster_precision(high_street):
     levels = [S, L, U, P, N, L, R]
     g = Geocode(replace(c, precision=p) for c, p in zip(high_street, levels))
-    clusters = g.get_clusters(epsilon=2000)
+    clusters = g.clusters(epsilon=2000)
     for cluster in clusters:
         assert cluster.precision == max(cluster.members.precisions)
     # Taita and Manor Park form a cluster: street and point, so point.

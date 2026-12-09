@@ -16,8 +16,9 @@ uncertain, spatial result rather than a single point.
 3. Receive a `Geocode`: every provider's answer as a `Candidate` that knows
    which provider gave it and how precisely that provider claims to have
    located it, the multipoint of those answers, its convex and concave hulls,
-   its minimum bounding circle and that circle's radius in metres, its
-   centroid and medoid, and clusters of agreeing providers.
+   its minimum bounding circle and that circle's radius in metres, an
+   agreement score, its centroid and medoid, and clusters of agreeing
+   providers.
 
 Reverse geocoding is also supported, returning a `ReverseGeocode`: the set of
 candidate addresses, with fuzzy de-duplication, extraction of the candidates
@@ -43,41 +44,114 @@ pip install errorgeopy
 ## Usage
 
 ```python
-from errorgeopy import GeocoderPool
+from errorgeopy import GeocoderPool, Precision
 
 pool = GeocoderPool()  # Nominatim, ArcGIS and Photon: free, no sign-up
-location = pool.geocode("High Street, Lower Hutt, New Zealand")
+result = pool.geocode("High Street, Lower Hutt, New Zealand")
 
-location.addresses  # what each provider called the place
-location.multipoint  # shapely MultiPoint of every answer (WGS84)
-location.mbc_radius  # radius of the minimum bounding circle, metres
-location.mbc  # ... and the circle itself, as a polygon
-location.convex_hull  # polygon of disagreement
-location.get_concave_hull(0.3)  # tighter polygon of disagreement
-location.centroid  # geometric centre of all answers
-location.most_central_location  # the answer nearest that centre
+for candidate in result:  # one Candidate per answer per provider
+    candidate.provider  # "Nominatim", "ArcGIS", ...
+    candidate.address  # what that provider called the place
+    candidate.point  # geopy Point; .location is the whole geopy result
+    candidate.rank  # 0 for a provider's first choice
+    candidate.precision  # Precision.POINT, STREET, LOCALITY, ...
 
-for cluster in location.clusters:  # DBSCAN, 1 km neighbourhood, largest first
-    print(cluster.label, len(cluster), cluster.centroid)
-    cluster.location.multipoint  # each cluster is itself a Location
+result.providers  # the providers that answered at all
+result.multipoint  # shapely MultiPoint of every answer (WGS84)
+result.mbc_radius  # radius of the minimum bounding circle, metres
+result.mbc  # ... and the circle itself, as a polygon
+result.agreement(500)  # share of answers within 500 m of the medoid
+result.medoid_distances  # metres from each answer to the medoid
+result.convex_hull  # polygon of disagreement
+result.concave_hull(0.3)  # tighter polygon of disagreement
+result.centroid  # geometric centre of all answers
+result.medoid  # the Candidate nearest that centre
 
-location.get_clusters(epsilon=500)  # DBSCAN, 500 m
-location.get_clusters("dbscan", min_samples=2).noise  # lone answers
-location.get_clusters("hierarchical", distance=2000)  # complete linkage, 2 km
-location.get_clusters("hierarchical", n_clusters=2)
-location.clusters.labels  # one label per answer
+for cluster in result.clusters():  # DBSCAN, 1 km neighbourhood, largest first
+    cluster.providers  # which providers agree
+    cluster.precision  # the best precision among them
+    cluster.medoid  # a representative answer for the cluster
+    cluster.members.multipoint  # each cluster is itself a Geocode
+
+result.clusters(epsilon=500)  # DBSCAN, 500 m
+result.clusters("dbscan", min_samples=2).noise  # lone answers
+result.clusters("hierarchical", distance=2000)  # complete linkage, 2 km
+result.clusters("hierarchical", n_clusters=2)
+result.clusters().labels  # one label per answer
+
+result.to_geojson()  # FeatureCollection: provider, rank, address, precision
+result.clusters().to_geojson()  # ... plus a cluster label per feature
 ```
 
 Reverse geocoding:
 
 ```python
-address = pool.reverse((-41.2296258, 174.8828724))
+result = pool.reverse((-41.2296258, 174.8828724))
 
-address.addresses  # every provider's answer
-address.dedupe(threshold=95)  # fuzzily de-duplicated
-address.extract("Aurora Street, Petone")  # best matches, with scores
-address.longest_common_substring()
+result.addresses  # every provider's answer
+result.dedupe(threshold=95)  # fuzzily de-duplicated
+result.extract("Aurora Street, Petone")  # best (Candidate, score) pairs
+result.longest_common_substring()
 ```
+
+### Composing views
+
+A result is an ordered collection of candidates, and every way of narrowing
+it returns a collection of the same kind. So the filters compose, and every
+geometric property, score and clustering method is available on whatever is
+left:
+
+```python
+result.by_provider("ArcGIS")  # one provider's answers
+result.first_choices()  # each provider's top-ranked answer only
+result.at_least(Precision.STREET)  # drop suburb-level and vaguer answers
+
+# Disagreement among the providers' confident first choices, one vote each:
+confident = result.first_choices().at_least(Precision.INTERPOLATED)
+confident.mbc_radius
+confident.agreement(250)
+confident.clusters()
+
+# A cluster's members are a Geocode too, so the same questions apply inside it:
+best = result.clusters()[0]
+best.members.at_least(Precision.POINT).centroid
+```
+
+The same holds for reverse geocoding: `dedupe()`, `by_provider()`,
+`first_choices()` and `at_least()` all return a `ReverseGeocode`, so
+`result.dedupe().extract(...)` and `result.at_least(Precision.POINT).addresses`
+both work.
+
+### Match precision
+
+Providers describe how precisely they matched a query in their own terms:
+ArcGIS has an `Addr_type`, Google a `location_type`, Nominatim a
+`place_rank`, Photon a `type`. errorgeopy reads these into one ordered scale,
+`Precision`, so that a suburb centroid is never mistaken for a rooftop:
+
+| `Precision` | Meaning |
+|---|---|
+| `POINT` | rooftop, parcel, building or point of interest |
+| `INTERPOLATED` | a house number placed along a street segment |
+| `STREET` | a whole street or an intersection |
+| `LOCALITY` | city, town, suburb, neighbourhood or postcode |
+| `REGION` | county, state, country |
+| `UNKNOWN` | the provider did not say, or errorgeopy cannot read it |
+
+Mappings for Nominatim, Photon, ArcGIS and GoogleV3 are tested against
+recorded responses; Pelias, Geocode.earth, OpenCage, HERE, MapBox and
+Geocodio follow their documentation. Anything else is `UNKNOWN`, and
+`register_precision(name, func)` adds your own. ArcGIS only reports its
+`Addr_type` when asked, so the pool requests it unless you set `out_fields`
+yourself.
+
+### Agreement
+
+`mbc_radius` says how far apart the answers are, in metres. `agreement(d)` is
+its dimensionless companion: the share of answers within `d` metres of the
+medoid, from 1 when everyone agrees down to `1/n` when nobody does. Choose
+`d` to suit the question: tens of metres for "is this the same building?",
+a kilometre for "is this the same neighbourhood?".
 
 ### Configuring providers
 
@@ -136,8 +210,9 @@ For a vague query like "High Street, Lower Hutt" (there are several), the
 default pool returns a handful of answers a few kilometres apart, as in the
 figure above. If you know your input to be well specified, you might pick the
 largest cluster and disregard the stragglers. If the input really is vague, the
-radius of the bounding circle tells you how vague, in metres, and the hull
-tells you where.
+radius of the bounding circle tells you how vague, in metres, the agreement
+score tells you what share of the providers stand together, and the hull tells
+you where.
 
 ### Reading material
 

@@ -5,11 +5,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-- [ ] **Agreement score.** A dimensionless 0-1 summary alongside `mbc_radius`:
-      for example the share of providers within a chosen distance of the medoid.
-
-## Then
-
 - [ ] **Bulk geocoding.** `geocode_many(addresses)` with per-provider rate
       limiting (geopy `RateLimiter`), retries, and an on-disk cache so re-runs
       are free. Nominatim's 1 request/second policy makes this necessary.
@@ -60,3 +55,4 @@ Working list, roughly in priority order. Tick things off as they land; keep
       `by_provider()`, `first_choices()`, `Cluster.providers`; GeoJSON export.
 - [x] Match precision: `Precision` scale, `Candidate.precision`, `at_least()`,
       `Cluster.precision`, `register_precision()`; ArcGIS asked for `Addr_type`.
+- [x] Agreement score: `Geocode.agreement(distance)` and `medoid_distances`.
