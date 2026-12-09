@@ -16,13 +16,13 @@ Quick start
    from errorgeopy import GeocoderPool
 
    pool = GeocoderPool()  # free, no-sign-up providers
-   location = pool.geocode("High Street, Lower Hutt, New Zealand")
+   result = pool.geocode("High Street, Lower Hutt, New Zealand")
 
-   location.multipoint       # every provider's answer, WGS84
-   location.mbc_radius       # how far apart they are, in metres
-   location.convex_hull      # polygon of disagreement
-   for cluster in location.clusters:
-       print(cluster.label, len(cluster.location), cluster.centroid)
+   result.multipoint       # every provider's answer, WGS84
+   result.mbc_radius       # how far apart they are, in metres
+   result.convex_hull      # polygon of disagreement
+   for cluster in result.clusters:
+       print(cluster.label, cluster.providers, cluster.medoid)
 
 Contents
 --------

@@ -11,7 +11,8 @@ available with no configuration. The pool then coordinates requests via
 individual `Geocoder` objects, handling failures and geocoding in parallel for
 the sake of efficiency. Both forward and backward ("reverse") geocoding are
 supported, but note that not all geocoding services exposed via `errorgeopy`
-support both methods.
+support both methods. Every result is wrapped as a `Candidate` carrying the
+name of the geocoder that produced it.
 
 Configuration values may refer to environment variables as ``${NAME}`` or
 ``${NAME:-default}``, so that API keys can be kept out of configuration files.
@@ -37,8 +38,9 @@ from geopy.geocoders.base import Geocoder as GeopyGeocoder
 from geopy.location import Location as GeopyLocation
 
 from errorgeopy import __version__
-from errorgeopy.address import Address
-from errorgeopy.location import Location
+from errorgeopy.candidate import Candidate
+from errorgeopy.geocode import Geocode
+from errorgeopy.reverse import ReverseGeocode
 
 USER_AGENT = f"errorgeopy/{__version__}"
 
@@ -413,24 +415,27 @@ class GeocoderPool:
         func: Callable[..., list[GeopyLocation]],
         attr: str,
         extra_kwargs: Mapping[str, Any],
-    ) -> list[GeopyLocation]:
+    ) -> list[Candidate]:
         """Uses ``query`` to perform ``func`` with the kwargs held in the
         ``attr`` attribute of each geocoder, in parallel against all configured
-        geocoders, returning the flattened list of results.
+        geocoders, returning the flattened list of results as candidates
+        that know their provider and their rank within that provider's
+        results.
         """
         geocoders = self.geocoders
         if not geocoders:
             return []
 
-        def run(g: Geocoder) -> list[GeopyLocation]:
+        def run(g: Geocoder) -> list[Candidate]:
             kwargs = {**getattr(g, attr), **extra_kwargs}
-            return func(g.geocoder, query, kwargs, self._skip_errors)
+            results = func(g.geocoder, query, kwargs, self._skip_errors)
+            return [Candidate(loc, g.name, rank) for rank, loc in enumerate(results)]
 
         with ThreadPoolExecutor(max_workers=len(geocoders)) as pool:
             results = list(pool.map(run, geocoders))
         return [item for sublist in results for item in sublist]
 
-    def geocode(self, query: str, **kwargs: Any) -> Location:
+    def geocode(self, query: str, **kwargs: Any) -> Geocode:
         """Forward geocoding: given a string address, return candidate point
         locations from every configured provider, with ways to interrogate the
         spatial error in the result.
@@ -440,9 +445,9 @@ class GeocoderPool:
             **kwargs: passed to every provider's ``geocode`` method, on top
                 of any configured for that provider.
         """
-        return Location(self._pool_query(query, _geocode, "geocode_kwargs", kwargs))
+        return Geocode(self._pool_query(query, _geocode, "geocode_kwargs", kwargs))
 
-    def reverse(self, query: Any, **kwargs: Any) -> Address:
+    def reverse(self, query: Any, **kwargs: Any) -> ReverseGeocode:
         """Reverse geocoding: given a point location, return candidate string
         addresses from every configured provider, with ways to interrogate the
         uncertainty in the result.
@@ -454,4 +459,6 @@ class GeocoderPool:
             **kwargs: passed to every provider's ``reverse`` method, on top
                 of any configured for that provider.
         """
-        return Address(self._pool_query(query, _reverse, "reverse_kwargs", kwargs))
+        return ReverseGeocode(
+            self._pool_query(query, _reverse, "reverse_kwargs", kwargs)
+        )

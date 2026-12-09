@@ -9,18 +9,26 @@ errorgeopy.geocoders
     :undoc-members:
     :show-inheritance:
 
-errorgeopy.location
--------------------
+errorgeopy.candidate
+--------------------
 
-.. automodule:: errorgeopy.location
+.. automodule:: errorgeopy.candidate
     :members:
     :undoc-members:
     :show-inheritance:
 
-errorgeopy.address
+errorgeopy.geocode
 ------------------
 
-.. automodule:: errorgeopy.address
+.. automodule:: errorgeopy.geocode
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
+errorgeopy.reverse
+------------------
+
+.. automodule:: errorgeopy.reverse
     :members:
     :undoc-members:
     :show-inheritance:

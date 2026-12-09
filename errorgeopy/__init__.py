@@ -8,7 +8,13 @@
 
 __version__ = "2.0.0"
 
-from errorgeopy.address import Address  # noqa: E402
+from errorgeopy.candidate import Candidate, CandidateCollection  # noqa: E402
+from errorgeopy.geocode import (  # noqa: E402
+    Cluster,
+    ClusterMethod,
+    Geocode,
+    GeocodeClusters,
+)
 from errorgeopy.geocoders import (  # noqa: E402
     ConfigError,
     Geocoder,
@@ -16,23 +22,20 @@ from errorgeopy.geocoders import (  # noqa: E402
     default_geocoders,
     expand_env,
 )
-from errorgeopy.location import (  # noqa: E402
-    Cluster,
-    ClusterMethod,
-    Location,
-    LocationClusters,
-)
+from errorgeopy.reverse import ReverseGeocode  # noqa: E402
 
 __all__ = [
     "__version__",
-    "Address",
+    "Candidate",
+    "CandidateCollection",
     "Cluster",
     "ClusterMethod",
     "ConfigError",
+    "Geocode",
+    "GeocodeClusters",
     "Geocoder",
     "GeocoderPool",
-    "Location",
-    "LocationClusters",
+    "ReverseGeocode",
     "default_geocoders",
     "expand_env",
 ]

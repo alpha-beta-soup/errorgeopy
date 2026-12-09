@@ -1,12 +1,12 @@
-"""A "Location" is a collection of responses from geocoding services, each one a
-distinct attempt to find a point that best matches a string address (forward
-geocode). A Location is a collection, because fundamentally *ErrorGeoPy* is
-oriented to working across providers, and considering all of their results as a
-related set of responses.
+"""A :class:`Geocode` is the result of forward geocoding one query across many
+providers: a collection of :class:`~errorgeopy.Candidate` objects, each a
+distinct attempt to find the point that best matches a string address.
+Fundamentally *errorgeopy* is oriented to working across providers, and
+considering all of their results as a related set of responses.
 
-A "LocationClusters" object, also defined here, is also a collection of
-candidate locations, but is slightly less abstract in that the members of the
-collection are organised into clusters, based on some clustering algorithm.
+A :class:`GeocodeClusters` object, also defined here, is the same collection
+of candidates organised into clusters by some clustering algorithm, so that
+agreeing providers can be told apart from outliers.
 
 Heavy use is made of shapely in return values of methods for these classes. All
 returned geometries are in WGS84 (EPSG:4326) geographic coordinates, with
@@ -18,20 +18,20 @@ circles and clusters is done in a local projection in metres.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Callable, Literal, Union
 
 import numpy as np
 import shapely
-from geopy.location import Location as GeopyLocation
-from geopy.point import Point as GeopyPoint
 from numpy.typing import NDArray
 from shapely.geometry import GeometryCollection, MultiPoint, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from errorgeopy import _clustering, _utils
-from errorgeopy._utils import CoordinateTransform, LocationsLike
+from errorgeopy._utils import CoordinateTransform
+from errorgeopy.candidate import Candidate, CandidateCollection, CandidatesLike
 
 ClusterMethodName = Literal["dbscan", "hierarchical"]
 ClusterFunction = Callable[[NDArray[np.float64]], NDArray[np.int64]]
@@ -41,29 +41,10 @@ ClusterMethod = Union[ClusterMethodName, ClusterFunction]
 labels, with ``-1`` for noise."""
 
 
-@dataclass(frozen=True)
-class Cluster:
-    """One cluster of candidate locations.
-
-    Attributes:
-        label: the id of the cluster; 0 is the largest cluster.
-        centroid: the member of the cluster nearest to the cluster's geometric
-            centre, in WGS84 coordinates.
-        location: the members of the cluster.
-    """
-
-    label: int
-    centroid: Point
-    location: Location
-
-    def __len__(self) -> int:
-        return len(self.location)
-
-
-class Location:
-    """Represents a collection of parsed geocoder responses, each of which is a
-    ``geopy.location.Location``, representing the results of different
-    geocoding services for the same query.
+class Geocode(CandidateCollection):
+    """The result of forward geocoding one query: a collection of
+    :class:`~errorgeopy.Candidate` objects, one per answer per provider, with
+    ways to measure how far apart the answers are.
 
     Geometric properties (``centroid``, ``mbc``, ``convex_hull``,
     ``concave_hull``, ``clusters``) are computed in a local azimuthal
@@ -71,70 +52,9 @@ class Location:
     metres, and are returned in WGS84 longitude/latitude.
     """
 
-    def __init__(self, locations: LocationsLike = None) -> None:
-        self._locations: list[GeopyLocation] = _utils.coerce_locations(locations)
+    def __init__(self, candidates: CandidatesLike = None) -> None:
+        super().__init__(candidates)
         self._cache: dict[str, Any] = {}
-
-    def __str__(self) -> str:
-        return "\n".join(self.addresses)
-
-    def __repr__(self) -> str:
-        return f"Location({self._locations!r})"
-
-    def __getitem__(self, index: int) -> GeopyLocation:
-        return self._locations[index]
-
-    def __setitem__(self, index: int, value: GeopyLocation) -> None:
-        if not isinstance(value, GeopyLocation):
-            raise TypeError("Location members must be geopy.location.Location")
-        self._locations[index] = value
-        self._cache.clear()
-
-    def __iter__(self) -> Iterator[GeopyLocation]:
-        return iter(self._locations)
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, Location):
-            return NotImplemented
-        return self.locations == other.locations
-
-    def __len__(self) -> int:
-        return len(self._locations)
-
-    def __bool__(self) -> bool:
-        return bool(self._locations)
-
-    @property
-    def __geo_interface__(self) -> dict[str, Any]:
-        mp = self.multipoint
-        result: dict[str, Any] = (
-            mp if mp is not None else MultiPoint()
-        ).__geo_interface__
-        return result
-
-    # ------------------------------------------------------------------ #
-    # Raw members
-    # ------------------------------------------------------------------ #
-
-    @property
-    def locations(self) -> list[GeopyLocation]:
-        """The sequence of ``geopy.location.Location`` objects."""
-        return self._locations
-
-    @property
-    def addresses(self) -> list[str]:
-        """``geopy.location.Location.address`` for all candidates, as a list
-        of strings.
-        """
-        return [loc.address for loc in self._locations]
-
-    @property
-    def points(self) -> list[GeopyPoint]:
-        """A list of ``geopy.point.Point`` objects representing the candidate
-        locations. These are geodetic points, with latitude, longitude, and
-        altitude (in kilometres, when supported by providers; defaults to 0).
-        """
-        return [loc.point for loc in self._locations]
 
     # ------------------------------------------------------------------ #
     # Projection
@@ -162,7 +82,7 @@ class Location:
         """Candidate points as 3D ``shapely.geometry.Point`` objects in
         WGS84 (x=longitude, y=latitude, z=altitude).
         """
-        return _utils.geopy_points_to_shapely_points(self.points)
+        return [c.geometry for c in self._candidates]
 
     def _projected_points(self) -> list[Point]:
         """Candidate points as 2D ``shapely.geometry.Point`` objects in the
@@ -190,7 +110,7 @@ class Location:
         """A ``shapely.geometry.MultiPoint`` of the candidates, in WGS84, or
         None if there are no candidates.
         """
-        if not self._locations:
+        if not self._candidates:
             return None
         return MultiPoint(self._shapely_points())
 
@@ -200,21 +120,22 @@ class Location:
         candidates, computed in metres and returned in WGS84, or None if
         there are no candidates.
         """
-        if not self._locations:
+        if not self._candidates:
             return None
         return self._to_wgs84(MultiPoint(self._projected_points()).centroid)
 
     @property
-    def most_central_location(self) -> Point | None:
-        """A ``shapely.geometry.Point`` representing the candidate that is
-        nearest to the geometric centre of all of the candidates, or None if
-        there are no candidates.
+    def medoid(self) -> Candidate | None:
+        """The candidate nearest to the geometric centre of all of the
+        candidates (the first such, on ties), or None if there are no
+        candidates. Unlike :attr:`centroid` this is an actual answer from an
+        actual provider.
         """
-        if not self._locations:
+        if not self._candidates:
             return None
         projected = self._projected_points()
         index = _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
-        return self._shapely_points()[index]
+        return self._candidates[index]
 
     @property
     def mbc(self) -> Polygon | None:
@@ -285,19 +206,18 @@ class Location:
     # ------------------------------------------------------------------ #
 
     @property
-    def clusters(self) -> LocationClusters:
+    def clusters(self) -> GeocodeClusters:
         """Clusters identified in the candidates with the default method
-        (DBSCAN, 1 km neighbourhood), as an
-        ``errorgeopy.location.LocationClusters`` object. See
-        :meth:`get_clusters` to choose the method or its parameters.
+        (DBSCAN, 1 km neighbourhood), as a :class:`GeocodeClusters` object.
+        See :meth:`get_clusters` to choose the method or its parameters.
         """
-        return LocationClusters(self)
+        return GeocodeClusters(self)
 
     def get_clusters(
         self, method: ClusterMethod = "dbscan", **kwargs: Any
-    ) -> LocationClusters:
-        """Clusters identified in the candidates, as an
-        ``errorgeopy.location.LocationClusters`` object.
+    ) -> GeocodeClusters:
+        """Clusters identified in the candidates, as a
+        :class:`GeocodeClusters` object.
 
         Args:
             method: ``"dbscan"`` (default), ``"hierarchical"``, or a function
@@ -309,7 +229,51 @@ class Location:
                 ``linkage`` (default ``"complete"``) and either ``distance``
                 (default 1000) or ``n_clusters``.
         """
-        return LocationClusters(self, method=method, **kwargs)
+        return GeocodeClusters(self, method=method, **kwargs)
+
+
+@dataclass(frozen=True)
+class Cluster:
+    """One cluster of candidates: a group of answers that lie close together,
+    and so a group of providers that agree.
+
+    Attributes:
+        label: the id of the cluster; 0 is the largest cluster.
+        members: the candidates in the cluster, as a :class:`Geocode`, so
+            every geometric property of a whole result is available for a
+            cluster too.
+    """
+
+    label: int
+    members: Geocode
+
+    def __post_init__(self) -> None:
+        if not self.members:
+            raise ValueError("a Cluster must have at least one member")
+
+    def __len__(self) -> int:
+        return len(self.members)
+
+    @property
+    def providers(self) -> list[str]:
+        """The distinct providers whose answers fall in this cluster: the
+        providers that agree."""
+        return self.members.providers
+
+    @property
+    def centroid(self) -> Point:
+        """The geometric centre of the members, in WGS84."""
+        centroid = self.members.centroid
+        assert centroid is not None
+        return centroid
+
+    @property
+    def medoid(self) -> Candidate:
+        """The member nearest the centroid: a representative answer for the
+        cluster."""
+        medoid = self.members.medoid
+        assert medoid is not None
+        return medoid
 
 
 def _resolve_method(method: ClusterMethod, kwargs: dict[str, Any]) -> ClusterFunction:
@@ -343,17 +307,16 @@ def _reject_unknown(kwargs: dict[str, Any], method: str) -> None:
         raise TypeError(f"unexpected arguments for {method!r}: {sorted(kwargs)}")
 
 
-class LocationClusters:
-    """Represents clusters of candidate locations identified from an
-    ``errorgeopy.location.Location`` object, which itself is one coherent
-    collection of responses from multiple geocoding services for the same
-    query.
+class GeocodeClusters:
+    """The candidates of a :class:`Geocode` organised into clusters of
+    nearby answers. Iterating yields :class:`Cluster` objects, largest
+    first.
     """
 
     def __init__(
-        self, location: Location, method: ClusterMethod = "dbscan", **kwargs: Any
+        self, geocode: Geocode, method: ClusterMethod = "dbscan", **kwargs: Any
     ) -> None:
-        self._location = location
+        self._geocode = geocode
         self._labeller = _resolve_method(method, dict(kwargs))
         self._labels: NDArray[np.int64] | None = None
         self._clusters: list[Cluster] | None = None
@@ -362,10 +325,10 @@ class LocationClusters:
         return len(self.clusters)
 
     def __str__(self) -> str:
-        return "\n".join(str(c.location) for c in self.clusters)
+        return "\n".join(str(c.members) for c in self.clusters)
 
     def __repr__(self) -> str:
-        return f"LocationClusters({self.clusters!r})"
+        return f"GeocodeClusters({self.clusters!r})"
 
     def __getitem__(self, index: int) -> Cluster:
         return self.clusters[index]
@@ -374,14 +337,9 @@ class LocationClusters:
         return iter(self.clusters)
 
     @property
-    def __geo_interface__(self) -> dict[str, Any]:
-        result: dict[str, Any] = self.geometry_collection.__geo_interface__
-        return result
-
-    @property
-    def location(self) -> Location:
-        """The ``Location`` that was clustered."""
-        return self._location
+    def geocode(self) -> Geocode:
+        """The :class:`Geocode` that was clustered."""
+        return self._geocode
 
     @property
     def labels(self) -> NDArray[np.int64]:
@@ -397,7 +355,7 @@ class LocationClusters:
     @property
     def clusters(self) -> list[Cluster]:
         """A list of :class:`Cluster` objects, largest cluster first. Empty
-        if there are fewer than two candidates.
+        if there are no candidates.
         """
         if self._clusters is None:
             self._compute()
@@ -405,45 +363,52 @@ class LocationClusters:
         return self._clusters
 
     @property
-    def noise(self) -> Location:
+    def noise(self) -> Geocode:
         """The candidates that belong to no cluster (only possible with DBSCAN
         and ``min_samples`` above 1).
         """
-        members = [
-            loc
-            for loc, label in zip(self._location.locations, self.labels)
-            if label == -1
-        ]
-        return Location(members)
+        return Geocode(c for c, label in zip(self._geocode, self.labels) if label == -1)
 
     @property
     def geometry_collection(self) -> GeometryCollection:
         """``GeometryCollection`` of clusters as multipoint geometries."""
-        return GeometryCollection([c.location.multipoint for c in self.clusters])
+        return GeometryCollection([c.members.multipoint for c in self.clusters])
 
     @property
     def cluster_centres(self) -> MultiPoint:
-        """``MultiPoint`` of cluster centres (the most central member of each
-        cluster).
+        """``MultiPoint`` of the medoid of each cluster (the member nearest
+        its centre).
         """
-        return MultiPoint([c.centroid for c in self.clusters])
+        return MultiPoint([c.medoid.geometry for c in self.clusters])
+
+    def features(self) -> list[dict[str, Any]]:
+        """The candidates as GeoJSON Feature dictionaries, with ``provider``,
+        ``rank``, ``address`` and ``cluster`` (the label, ``-1`` for noise)
+        properties."""
+        return [
+            c.feature(cluster=int(label))
+            for c, label in zip(self._geocode, self.labels)
+        ]
+
+    @property
+    def __geo_interface__(self) -> dict[str, Any]:
+        """A GeoJSON FeatureCollection of the candidates, each carrying its
+        cluster label."""
+        return {"type": "FeatureCollection", "features": self.features()}
+
+    def to_geojson(self, **kwargs: Any) -> str:
+        """The labelled candidates as a GeoJSON FeatureCollection string.
+        Keyword arguments go to ``json.dumps``."""
+        return json.dumps(self.__geo_interface__, **kwargs)
 
     def _compute(self) -> None:
-        location = self._location
-        n = len(location)
+        geocode = self._geocode
+        n = len(geocode)
         if n < 2:
             self._labels = np.full(n, -1 if n == 0 else 0, dtype=np.int64)
-            self._clusters = (
-                [
-                    Cluster(
-                        0, location.most_central_location, Location(location.locations)
-                    )
-                ]
-                if n == 1 and location.most_central_location is not None
-                else []
-            )
+            self._clusters = [Cluster(0, Geocode(geocode.candidates))] if n == 1 else []
             return
-        raw = np.asarray(self._labeller(location._projected_xy()), dtype=np.int64)
+        raw = np.asarray(self._labeller(geocode._projected_xy()), dtype=np.int64)
         if raw.shape != (n,):
             raise ValueError(
                 f"clustering function returned shape {raw.shape}, expected ({n},)"
@@ -454,23 +419,11 @@ class LocationClusters:
                 groups.setdefault(label, []).append(i)
         ordered = sorted(groups.values(), key=lambda idx: (-len(idx), idx[0]))
         labels = np.full(n, -1, dtype=np.int64)
-        projected = location._projected_points()
-        shapely_points = location._shapely_points()
         clusters: list[Cluster] = []
         for new_label, members in enumerate(ordered):
             labels[members] = new_label
-            member_points = [projected[i] for i in members]
-            central = members[
-                _utils.index_of_nearest(
-                    member_points, MultiPoint(member_points).centroid
-                )
-            ]
             clusters.append(
-                Cluster(
-                    label=new_label,
-                    centroid=shapely_points[central],
-                    location=Location([location.locations[i] for i in members]),
-                )
+                Cluster(new_label, Geocode(geocode.candidates[i] for i in members))
             )
         self._labels = labels
         self._clusters = clusters

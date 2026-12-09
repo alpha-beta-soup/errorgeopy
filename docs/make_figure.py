@@ -26,7 +26,7 @@ from geopy.point import Point as GeopyPoint
 from shapely.geometry import Polygon
 from shapely.geometry.base import BaseGeometry
 
-from errorgeopy import Location
+from errorgeopy import Candidate, Geocode
 
 OUT = Path(__file__).parent / "img" / "high-street.svg"
 
@@ -90,9 +90,11 @@ def basemap(px0: float, py0: float, px1: float, py1: float) -> list[str]:
 
 def main(argv: list[str]) -> int:
     want_basemap = "--no-basemap" not in argv
-    location = Location(
+    location = Geocode(
         [
-            GeopyLocation(f"High Street, {name}", GeopyPoint(lat, lon), {})
+            Candidate(
+                GeopyLocation(f"High Street, {name}", GeopyPoint(lat, lon), {}), "docs"
+            )
             for name, lat, lon, *_ in CANDIDATES
         ]
     )

@@ -16,9 +16,26 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     functions over an (n, 2) array of metres are accepted. Clusters are sorted
     largest first and relabelled from 0; LocationClusters.labels gives the
     label of every candidate. Cluster is a frozen dataclass with __len__.
-  - New: Location.mbc_radius (metres), Location.get_concave_hull(ratio),
-    Location.get_clusters(method, **kwargs), __geo_interface__ on Location and
-    LocationClusters, iteration over Location, Address and LocationClusters.
+  - Provenance. Every result is a Candidate: a geopy Location plus the name
+    of the provider that produced it and its rank within that provider's
+    results. Location is renamed Geocode and Address is renamed ReverseGeocode
+    (both subclasses of CandidateCollection); LocationClusters is renamed
+    GeocodeClusters. Iterating a result yields Candidate objects, and results
+    must be built from Candidates, not bare geopy locations. New: providers,
+    by_provider(), first_choices(), Cluster.providers ("which providers
+    agree"), Cluster.medoid, Geocode.medoid (replaces most_central_location,
+    and returns the Candidate rather than a point). Cluster.location is now
+    Cluster.members, and Cluster.centroid is now the true centroid of the
+    members (the member nearest it is Cluster.medoid). GeocodeClusters.location
+    is GeocodeClusters.geocode. ReverseGeocode.dedupe() returns a
+    ReverseGeocode, and extract() returns (Candidate, score) pairs.
+  - GeoJSON. __geo_interface__ on Candidate (a Feature with provider, rank
+    and address properties), on Geocode and ReverseGeocode (a
+    FeatureCollection) and on GeocodeClusters (a FeatureCollection with a
+    cluster label per feature); to_geojson() serialises them.
+  - New: Geocode.mbc_radius (metres), Geocode.get_concave_hull(ratio),
+    Geocode.get_clusters(method, **kwargs), iteration over Geocode,
+    ReverseGeocode and GeocodeClusters.
   - Concave hulls and minimum bounding circles now use Shapely's built-ins.
     The vendored GPL smallestenclosingcircle module and the custom Delaunay
     alpha-shape code are removed. utils is now the private module _utils.
@@ -34,12 +51,11 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     and reverse() accept per-call keyword arguments; all geopy service errors
     (not just timeouts) are skipped with a warning, or raised with
     skip_errors=False.
-  - Address.dedupe() returns geopy Location objects (previously strings);
-    Address.extract() scores are floats; empty Address methods return empty
-    values rather than None; the never-implemented longest_common_sequence,
-    regex, parse and tag stubs are removed.
-  - Location.clusters always returns a LocationClusters (empty for no
-    candidates); Location.__eq__ compares length as well as members.
+  - ReverseGeocode.extract() scores are floats; empty ReverseGeocode methods
+    return empty values rather than None; the never-implemented
+    longest_common_sequence, regex, parse and tag stubs are removed.
+  - Geocode.clusters always returns a GeocodeClusters (empty for no
+    candidates); equality compares length as well as members.
 v1.0.1, 2017-04-11 -- Bug fixes; expanded test coverage.
 v1.0.0, 2016-10-30 -- Packaging.
 v0.0.4, 2016-09-09 -- Reverse geocoding; fuzzy string matching; longest common substring; tests.

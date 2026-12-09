@@ -13,11 +13,12 @@ from geopy.location import Location as GeopyLocation
 
 import errorgeopy
 from errorgeopy import (
-    Address,
+    Candidate,
     ConfigError,
+    Geocode,
     Geocoder,
     GeocoderPool,
-    Location,
+    ReverseGeocode,
     default_geocoders,
     expand_env,
 )
@@ -274,8 +275,9 @@ def test_pool_dedupes_by_name_with_warning():
 
 
 def test_geocode_merges_results_from_all_providers(high_street):
-    a = FakeGeocoder(high_street[:3])
-    b = FakeGeocoder(high_street[3:])
+    locations = [c.location for c in high_street]
+    a = FakeGeocoder(locations[:3])
+    b = FakeGeocoder(locations[3:])
     pool = GeocoderPool(
         geocoders=[
             Geocoder("A", {"geocode": {"exactly_one": False}}, instance=a),
@@ -285,20 +287,44 @@ def test_geocode_merges_results_from_all_providers(high_street):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         result = pool.geocode("High Street, Lower Hutt")
-    assert isinstance(result, Location)
+    assert isinstance(result, Geocode)
     assert len(result) == 7
-    assert result.locations == high_street
+    assert result.locations == locations
     assert a.calls == [("geocode", "High Street, Lower Hutt", {})]
     assert some(result.mbc_radius) > 0
 
 
+def test_geocode_results_carry_provenance(high_street):
+    locations = [c.location for c in high_street]
+    pool = GeocoderPool(
+        geocoders=[
+            Geocoder(
+                "A", {"geocode": {"exactly_one": False}}, FakeGeocoder(locations[:3])
+            ),
+            Geocoder(
+                "B", {"geocode": {"exactly_one": True}}, FakeGeocoder(locations[3:])
+            ),
+            Geocoder("C", instance=FakeGeocoder([])),
+        ]
+    )
+    result = pool.geocode("q")
+    assert all(isinstance(c, Candidate) for c in result)
+    assert [c.provider for c in result] == ["A", "A", "A", "B"]
+    assert [c.rank for c in result] == [0, 1, 2, 0]
+    assert result.providers == ["A", "B"], "a provider with no answer is absent"
+    assert result.by_provider("A").locations == locations[:3]
+    assert len(result.first_choices()) == 2
+
+
 def test_geocode_exactly_one_default(high_street):
-    pool = GeocoderPool(geocoders=[FakeGeocoder(high_street)])
-    assert len(pool.geocode("q")) == 1
+    pool = GeocoderPool(geocoders=[FakeGeocoder([c.location for c in high_street])])
+    result = pool.geocode("q")
+    assert len(result) == 1
+    assert result[0].provider == "FakeGeocoder"
 
 
 def test_geocode_per_call_kwargs_override_config(high_street):
-    fake = FakeGeocoder(high_street)
+    fake = FakeGeocoder([c.location for c in high_street])
     pool = GeocoderPool(
         geocoders=[
             Geocoder(
@@ -312,7 +338,7 @@ def test_geocode_per_call_kwargs_override_config(high_street):
 
 
 def test_geocode_skips_failing_provider(high_street):
-    good = FakeGeocoder(high_street[:1])
+    good = FakeGeocoder([high_street[0].location])
     bad = FakeGeocoder(error=geopy.exc.GeocoderUnavailable("down"))
     pool = GeocoderPool(
         geocoders=[Geocoder("good", instance=good), Geocoder("bad", instance=bad)]
@@ -332,7 +358,7 @@ def test_geocode_raises_when_skip_errors_false(high_street):
 def test_geocode_no_results(high_street):
     pool = GeocoderPool(geocoders=[FakeGeocoder([]), ForwardOnly()])
     result = pool.reverse((-41.2, 174.9))
-    assert isinstance(result, Address)
+    assert isinstance(result, ReverseGeocode)
     assert len(result) == 0
 
 
@@ -342,15 +368,16 @@ def test_reverse_merges_results(petone):
             Geocoder(
                 "A",
                 {"reverse": {"exactly_one": False}},
-                instance=FakeGeocoder(petone[:2]),
+                instance=FakeGeocoder([c.location for c in petone[:2]]),
             ),
-            Geocoder("B", instance=FakeGeocoder(petone[2:])),
+            Geocoder("B", instance=FakeGeocoder([c.location for c in petone[2:]])),
         ]
     )
     result = pool.reverse((-41.2296258, 174.8828724))
-    assert isinstance(result, Address)
+    assert isinstance(result, ReverseGeocode)
     assert len(result) == 3
-    assert all(isinstance(a, GeopyLocation) for a in result)
+    assert all(isinstance(a, Candidate) for a in result)
+    assert [(c.provider, c.rank) for c in result] == [("A", 0), ("A", 1), ("B", 0)]
     assert len(result.dedupe()) <= 3
 
 
@@ -363,10 +390,12 @@ def test_reverse_merges_results(petone):
 def test_live_geocode_default_pool():
     pool = GeocoderPool()
     result = pool.geocode("High Street, Lower Hutt, New Zealand")
-    assert isinstance(result, Location)
+    assert isinstance(result, Geocode)
     assert len(result) >= 2
     assert some(result.mbc_radius) >= 0
     assert result.clusters is not None
+    assert set(result.providers) <= {"Nominatim", "ArcGIS", "Photon"}
+    assert len(result.providers) >= 2
 
 
 @pytest.mark.network
@@ -378,7 +407,7 @@ def test_live_geocode_from_configfile(configfile):
         "ZJ6AZ2Ixgp1or4O",  # nonsense
     ):
         result = pool.geocode(query)
-        assert isinstance(result, Location)
+        assert isinstance(result, Geocode)
         assert result.multipoint is None or result.multipoint.is_valid
 
 
@@ -386,7 +415,7 @@ def test_live_geocode_from_configfile(configfile):
 def test_live_reverse_from_configfile(configfile):
     pool = GeocoderPool.fromfile(configfile)
     result = pool.reverse((-41.2296258, 174.8828724))  # 10 Aurora Street, Petone
-    assert isinstance(result, Address)
+    assert isinstance(result, ReverseGeocode)
     assert len(result) >= 1
     assert isinstance(result.longest_common_substring(), str)
     assert len(result.dedupe()) <= len(result)

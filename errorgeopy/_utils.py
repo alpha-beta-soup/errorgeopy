@@ -11,11 +11,10 @@ geographic coordinates and remain useful via ``__geo_interface__``.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Callable, TypeVar, Union
+from typing import Callable, TypeVar
 
 import numpy as np
 import shapely
-from geopy.location import Location as GeopyLocation
 from geopy.point import Point as GeopyPoint
 from numpy.typing import NDArray
 from pyproj import CRS, Transformer
@@ -28,22 +27,6 @@ WGS84 = CRS.from_epsg(4326)
 
 Geometry = TypeVar("Geometry", bound=BaseGeometry)
 CoordinateTransform = Callable[[NDArray[np.float64]], NDArray[np.float64]]
-LocationsLike = Union[None, GeopyLocation, Iterable[GeopyLocation]]
-
-
-def coerce_locations(locations: LocationsLike) -> list[GeopyLocation]:
-    """Normalises None, a single ``geopy.location.Location`` or an iterable
-    of them to a list, raising ``TypeError`` for anything else.
-    """
-    if locations is None:
-        return []
-    if isinstance(locations, GeopyLocation):
-        return [locations]
-    result = list(locations)
-    bad = [type(loc).__name__ for loc in result if not isinstance(loc, GeopyLocation)]
-    if bad:
-        raise TypeError(f"expected geopy.location.Location objects, got {bad}")
-    return result
 
 
 # --------------------------------------------------------------------------- #

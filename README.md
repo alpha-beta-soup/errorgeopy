@@ -13,20 +13,21 @@ uncertain, spatial result rather than a single point.
 1. Configure your desired geocoding providers (YAML or JSON file, Python
    dictionary, or geopy instances), or use the free, no-sign-up defaults.
 2. Forward geocode an address with `GeocoderPool.geocode`.
-3. Receive a `Location`: the multipoint of every provider's answer, its convex
-   and concave hulls, its minimum bounding circle and that circle's radius in
-   metres, several centroids, and clusters of agreeing providers, while keeping
-   access to the original geopy results.
+3. Receive a `Geocode`: every provider's answer as a `Candidate` that knows
+   which provider gave it, the multipoint of those answers, its convex and
+   concave hulls, its minimum bounding circle and that circle's radius in
+   metres, its centroid and medoid, and clusters of agreeing providers.
 
-Reverse geocoding is also supported, returning an `Address`: the set of
-candidate address strings, with fuzzy de-duplication, extraction of the
-candidates that best match an expected string, and the longest common substring.
+Reverse geocoding is also supported, returning a `ReverseGeocode`: the set of
+candidate addresses, with fuzzy de-duplication, extraction of the candidates
+that best match an expected string, and the longest common substring.
 
 All hull, circle and cluster computation happens in a local azimuthal
 equidistant projection centred on the candidates, so distances are in metres,
-and all returned geometries are Shapely objects in WGS84 longitude/latitude
-(with `__geo_interface__`, so they drop straight into GeoJSON, GeoPandas, and
-friends). The package is fully type-annotated.
+and all returned geometries are Shapely objects in WGS84 longitude/latitude.
+Results export as GeoJSON feature collections whose features carry the
+provider, rank, address and cluster of each answer. The package is fully
+type-annotated.
 
 ![Seven candidate geocodes for "High Street, Lower Hutt", with their convex hull, concave hull, minimum bounding circle and clusters](docs/img/high-street.svg)
 
@@ -46,24 +47,24 @@ from errorgeopy import GeocoderPool
 pool = GeocoderPool()  # Nominatim, ArcGIS and Photon: free, no sign-up
 location = pool.geocode("High Street, Lower Hutt, New Zealand")
 
-location.addresses             # what each provider called the place
-location.multipoint            # shapely MultiPoint of every answer (WGS84)
-location.mbc_radius            # radius of the minimum bounding circle, metres
-location.mbc                   # ... and the circle itself, as a polygon
-location.convex_hull           # polygon of disagreement
-location.get_concave_hull(0.3) # tighter polygon of disagreement
-location.centroid              # geometric centre of all answers
-location.most_central_location # the answer nearest that centre
+location.addresses  # what each provider called the place
+location.multipoint  # shapely MultiPoint of every answer (WGS84)
+location.mbc_radius  # radius of the minimum bounding circle, metres
+location.mbc  # ... and the circle itself, as a polygon
+location.convex_hull  # polygon of disagreement
+location.get_concave_hull(0.3)  # tighter polygon of disagreement
+location.centroid  # geometric centre of all answers
+location.most_central_location  # the answer nearest that centre
 
 for cluster in location.clusters:  # DBSCAN, 1 km neighbourhood, largest first
     print(cluster.label, len(cluster), cluster.centroid)
     cluster.location.multipoint  # each cluster is itself a Location
 
-location.get_clusters(epsilon=500)                    # DBSCAN, 500 m
+location.get_clusters(epsilon=500)  # DBSCAN, 500 m
 location.get_clusters("dbscan", min_samples=2).noise  # lone answers
 location.get_clusters("hierarchical", distance=2000)  # complete linkage, 2 km
 location.get_clusters("hierarchical", n_clusters=2)
-location.clusters.labels                              # one label per answer
+location.clusters.labels  # one label per answer
 ```
 
 Reverse geocoding:
@@ -71,8 +72,8 @@ Reverse geocoding:
 ```python
 address = pool.reverse((-41.2296258, 174.8828724))
 
-address.addresses                       # every provider's answer
-address.dedupe(threshold=95)            # fuzzily de-duplicated
+address.addresses  # every provider's answer
+address.dedupe(threshold=95)  # fuzzily de-duplicated
 address.extract("Aurora Street, Petone")  # best matches, with scores
 address.longest_common_substring()
 ```
@@ -100,10 +101,11 @@ GoogleV3:
 ```
 
 ```python
-pool = GeocoderPool.fromfile("config.yml")      # YAML or JSON
+pool = GeocoderPool.fromfile("config.yml")  # YAML or JSON
 pool = GeocoderPool({"Nominatim": {"user_agent": "my-application"}})
 
 from geopy.geocoders import Nominatim, Photon
+
 pool = GeocoderPool(geocoders=[Nominatim(user_agent="my-application"), Photon()])
 ```
 
