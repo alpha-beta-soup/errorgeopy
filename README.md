@@ -44,6 +44,26 @@ Requires Python 3.9 or later.
 pip install errorgeopy
 ```
 
+## Demo
+
+A small interactive demo serves a local web page with a tab for each
+direction. Forward: geocode whatever you type across the free providers and
+map the disagreement, every candidate coloured by provider, the medoid, the
+bounding circle, agreement by address part, and the agreement score and
+DBSCAN clusters recomputed as you drag two sliders. Reverse: click the map
+and see where each provider placed its answer, how far it moved from the
+point you asked about, the bounding circle and medoid of the answers, and
+how alike the addresses are. Responses are cached in memory, or in a file
+with `--cache demo.sqlite`.
+
+```sh
+python docs/demo.py                       # opens http://127.0.0.1:8765/
+python docs/demo.py --config config.yml   # your own providers and keys
+```
+
+It needs nothing beyond the package: the server is the standard library's,
+and the page loads Leaflet and OpenStreetMap tiles from the web.
+
 ## Usage
 
 ```python
@@ -327,6 +347,7 @@ pytest                 # offline tests, run in CI on every push
 pytest -m network      # tests against live providers, run weekly in CI
 ruff check . && ruff format --check . && mypy
 python docs/make_figure.py   # regenerate the README figure
+python docs/demo.py          # interactive demo on http://127.0.0.1:8765/
 ```
 
 Documentation is built with Sphinx from the docstrings:

@@ -58,5 +58,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
       displacement from the query point; `common_tokens()`.
 - [x] Named provider instances: `geocoder:` field in configuration,
       `Geocoder.from_instance(name=...)`.
+- [x] Interactive demo: `docs/demo.py` serves a Leaflet page over the pool.
 - [x] Bulk geocoding: `geocode_many()`/`reverse_many()`, per-provider rate
       limits and retries (`limits` block), SQLite `Cache`, `query` on results.

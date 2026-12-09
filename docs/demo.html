@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>errorgeopy demo</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --ink: #1d2430; --muted: #6b7280; --line: #e5e7eb; --paper: #fff; --accent: #1f78b4; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; grid-template-columns: 400px 1fr; font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; color: var(--ink); }
+  aside { overflow-y: auto; border-right: 1px solid var(--line); background: var(--paper); padding: 18px 20px 28px; }
+  #map { height: 100%; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  h1 small { font-weight: normal; color: var(--muted); font-size: 13px; margin-left: 6px; }
+  p.lead { color: var(--muted); margin: 0 0 12px; }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); margin: 0 0 14px; }
+  .tabs button { background: none; color: var(--muted); border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 12px; margin-bottom: -1px; font-weight: 600; }
+  .tabs button.active { color: var(--ink); border-bottom-color: var(--accent); }
+  form { display: flex; gap: 6px; margin-bottom: 12px; }
+  input[type=text] { flex: 1; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
+  button { padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .control { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; margin: 6px 0; font-size: 13px; }
+  .control input[type=range] { grid-column: 1 / -1; width: 100%; }
+  .control label { cursor: help; }
+  .control output { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 20px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 6px; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { display: grid; grid-template-columns: 14px 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+  li .dot { width: 12px; height: 12px; border-radius: 50%; margin-top: 4px; border: 2px solid transparent; }
+  li.medoid .dot { border-color: var(--ink); }
+  li .who { color: var(--muted); font-size: 12px; }
+  li .addr { overflow-wrap: anywhere; }
+  .badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 999px; background: #eef2f7; color: #374151; margin-left: 4px; vertical-align: 1px; }
+  .toggle { display: flex; gap: 10px; font-size: 13px; color: var(--muted); }
+  .toggle label { cursor: pointer; }
+  .toggle input[type=checkbox] { vertical-align: -1px; }
+  .note { color: #92400e; background: #fffbeb; border-radius: 6px; padding: 6px 10px; margin: 8px 0; font-size: 13px; white-space: pre-wrap; }
+  .note.error { color: #991b1b; background: #fef2f2; }
+  .hint { color: var(--muted); font-size: 12px; }
+  code { background: #eef2f7; padding: 0 4px; border-radius: 4px; }
+  .leaflet-tooltip { font: 12px ui-sans-serif, system-ui, sans-serif; }
+  .leaflet-container.reverse-mode { cursor: crosshair; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>errorgeopy <small>geocoding in a disagreeing world</small></h1>
+  <p class="lead">Geocodes a string address with multiple geocoding providers, and shows the extent of displacement.</p>
+  <div class="tabs">
+    <button type="button" data-tab="forward" class="active">Forward</button>
+    <button type="button" data-tab="reverse">Reverse</button>
+  </div>
+
+  <section id="tab-forward">
+    <form id="form">
+      <input id="q" type="text" value="High Street, Lower Hutt" placeholder="Address or place" autofocus>
+      <button id="go" type="submit">Geocode</button>
+    </form>
+    <div class="control">
+      <label for="distance" title="Agreement is the share of candidates that fall within this distance of the medoid (the candidate closest to all the others). 100% means every provider agrees to within this distance.">Agreement distance &#9432;</label><output id="distance-out">1000 m</output>
+      <input id="distance" title="Agreement is the share of candidates that fall within this distance of the medoid (the candidate closest to all the others). 100% means every provider agrees to within this distance." type="range" min="100" max="5000" step="100" value="1000">
+    </div>
+    <div class="control">
+      <label for="epsilon" title="DBSCAN groups candidates that are within this distance of another member of the same cluster. Smaller values split the candidates into more clusters; a candidate with no neighbour within this distance forms a cluster of its own.">Cluster neighbourhood (DBSCAN) &#9432;</label><output id="epsilon-out">1000 m</output>
+      <input id="epsilon" title="DBSCAN groups candidates that are within this distance of another member of the same cluster. Smaller values split the candidates into more clusters; a candidate with no neighbour within this distance forms a cluster of its own." type="range" min="100" max="5000" step="100" value="1000">
+    </div>
+    <div class="toggle">
+      <label title="Keep only the first (highest-ranked) candidate from each provider, as Geocode.first_choices() does. Every statistic and the map then describe one answer per provider."><input id="first" type="checkbox"> First choice from each provider only &#9432;</label>
+    </div>
+    <div id="notes"></div>
+    <div class="stats" id="stats" hidden>
+      <div class="stat"><b id="s-count">–</b><span>candidates</span></div>
+      <div class="stat"><b id="s-providers">–</b><span>providers</span></div>
+      <div class="stat"><b id="s-agreement">–</b><span>agreement</span></div>
+      <div class="stat"><b id="s-clusters">–</b><span>clusters</span></div>
+      <div class="stat"><b id="s-largest">–</b><span>in largest cluster</span></div>
+      <div class="stat"><b id="s-radius">–</b><span>bounding radius</span></div>
+    </div>
+    <div class="toggle" id="colour-by" hidden>
+      Colour by
+      <label><input type="radio" name="colour" value="provider" checked> provider</label>
+      <label><input type="radio" name="colour" value="cluster"> cluster</label>
+    </div>
+    <div id="components"></div>
+    <h2 id="candidates-title" hidden>Candidates</h2>
+    <ol id="candidates"></ol>
+    <p class="hint">Repeat queries are answered from the cache.</p>
+  </section>
+
+  <section id="tab-reverse" hidden>
+    <p class="hint" id="r-prompt">Click the map to ask every provider what is at that point. Each answer is drawn where the provider placed it, joined to the point you clicked.</p>
+    <div class="control">
+      <label for="r-distance" title="Agreement is the share of answers that fall within this distance of the medoid (the answer closest to all the others). Reverse geocoding disagreements are usually metres, not kilometres.">Agreement distance &#9432;</label><output id="r-distance-out">50 m</output>
+      <input id="r-distance" title="Agreement is the share of answers that fall within this distance of the medoid (the answer closest to all the others)." type="range" min="1" max="500" step="1" value="50">
+    </div>
+    <div id="r-notes"></div>
+    <div class="stats" id="r-stats" hidden>
+      <div class="stat"><b id="r-count">–</b><span>answers</span></div>
+      <div class="stat"><b id="r-agreement">–</b><span>agreement</span></div>
+      <div class="stat"><b id="r-radius">–</b><span>bounding radius</span></div>
+      <div class="stat"><b id="r-nearest">–</b><span>nearest answer</span></div>
+      <div class="stat"><b id="r-furthest">–</b><span>furthest answer</span></div>
+      <div class="stat"><b id="r-similarity">–</b><span>text similarity</span></div>
+    </div>
+    <div id="r-summary"></div>
+    <h2 id="r-title" hidden>Answers</h2>
+    <ol id="r-candidates"></ol>
+  </section>
+</aside>
+<div id="map"></div>
+<script>
+const PALETTE = ["#d7301f", "#1f78b4", "#33a02c", "#ff7f00", "#6a3d9a", "#b15928", "#e7298a", "#0f766e"];
+const NOISE = "#9ca3af";
+const $ = id => document.getElementById(id);
+
+const map = L.map("map", { zoomControl: true }).setView([-41.2, 174.9], 11);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+}).addTo(map);
+const forwardLayers = L.layerGroup().addTo(map);
+const reverseLayers = L.layerGroup();
+const layers = { hull: L.layerGroup().addTo(forwardLayers), mbc: L.layerGroup().addTo(forwardLayers), points: L.layerGroup().addTo(forwardLayers) };
+
+let tab = "forward";
+let current = null;          // last forward payload
+let currentReverse = null;   // last reverse payload
+let lastClick = null;        // last reverse query
+let providerColour = {};     // provider name -> colour
+let timer = null;
+
+function assignColours(providers) {
+  providers.forEach(name => { if (!(name in providerColour)) providerColour[name] = PALETTE[Object.keys(providerColour).length % PALETTE.length]; });
+}
+
+function colourFor(props) {
+  const by = document.querySelector("input[name=colour]:checked").value;
+  if (tab === "forward" && by === "cluster") return props.cluster < 0 ? NOISE : PALETTE[props.cluster % PALETTE.length];
+  assignColours([props.provider]);
+  return providerColour[props.provider];
+}
+
+function note(container, text, kind = "") {
+  const div = document.createElement("div");
+  div.className = "note " + kind;
+  div.textContent = text;
+  $(container).appendChild(div);
+}
+
+function componentsRow(components, agreed) {
+  const parts = Object.entries(components).filter(([, v]) => v != null)
+    .map(([k, v]) => `<span class="badge" title="share of answers agreeing on the ${k.replace("_", " ")}">${k.replace("_", " ")} ${Math.round(v * 100)}%</span>`);
+  const shared = Object.entries(agreed || {}).map(([k, v]) => `<span class="badge" title="${k.replace("_", " ")}">${v}</span>`);
+  return (shared.length ? `<p class="hint">Every answer agrees on: ${shared.join(" ")}</p>` : "")
+    + (parts.length ? `<p class="hint">Agreement by address part: ${parts.join(" ")}</p>` : "");
+}
+
+function fmtMetres(m) { return m == null ? "–" : m >= 10000 ? (m / 1000).toFixed(1) + " km" : m >= 100 ? Math.round(m) + " m" : m.toFixed(1) + " m"; }
+function pct(x) { return x == null ? "–" : Math.round(x * 100) + "%"; }
+function sameFeature(feature, other) { return !!other && feature.properties.provider === other.properties.provider && feature.properties.rank === other.properties.rank; }
+
+async function api(path, params) {
+  const url = path + "?" + new URLSearchParams(params);
+  const response = await fetch(url);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+// ---------------------------------------------------------------- tabs
+
+function showTab(name) {
+  tab = name;
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  $("tab-forward").hidden = name !== "forward";
+  $("tab-reverse").hidden = name !== "reverse";
+  if (name === "forward") { map.removeLayer(reverseLayers); forwardLayers.addTo(map); }
+  else { map.removeLayer(forwardLayers); reverseLayers.addTo(map); }
+  map.getContainer().classList.toggle("reverse-mode", name === "reverse");
+}
+document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+// ---------------------------------------------------------------- forward
+
+function render() {
+  if (!current) return;
+  const d = current;
+  $("notes").innerHTML = "";
+  d.warnings.forEach(w => note("notes", w));
+  $("stats").hidden = false;
+  $("colour-by").hidden = false;
+  $("candidates-title").hidden = false;
+  $("s-count").textContent = d.candidates.features.length;
+  $("s-providers").textContent = d.providers.length;
+  $("s-agreement").textContent = pct(d.agreement);
+  $("s-clusters").textContent = d.clusters;
+  $("s-largest").textContent = d.candidates.features.filter(f => f.properties.cluster === 0).length;
+  $("s-radius").textContent = fmtMetres(d.mbc_radius);
+
+  layers.hull.clearLayers(); layers.mbc.clearLayers(); layers.points.clearLayers();
+  if (d.convex_hull) L.geoJSON(d.convex_hull, { style: { color: "#374151", weight: 1, fillOpacity: .06 } }).addTo(layers.hull);
+  if (d.mbc) L.geoJSON(d.mbc, { style: { color: "#374151", weight: 1, dashArray: "4 4", fill: false } }).addTo(layers.mbc);
+
+  assignColours(d.providers);
+  const list = $("candidates");
+  list.innerHTML = "";
+  const bounds = [];
+  const ordered = [...d.candidates.features].sort((a, b) => a.properties.medoid_distance - b.properties.medoid_distance);
+  ordered.forEach(f => {
+    const p = f.properties, [lon, lat] = f.geometry.coordinates, colour = colourFor(p);
+    const isMedoid = sameFeature(f, d.medoid);
+    bounds.push([lat, lon]);
+    L.circleMarker([lat, lon], { radius: 8, color: isMedoid ? "#111" : "#fff", weight: isMedoid ? 3 : 1.5, fillColor: colour, fillOpacity: .9 })
+      .bindTooltip(`<b>${p.provider}</b> #${p.rank} · ${p.precision}<br>${p.address}`).addTo(layers.points);
+    const li = document.createElement("li");
+    if (isMedoid) li.className = "medoid";
+    li.innerHTML = `<span class="dot" style="background:${colour}"></span><div>
+      <div class="who">${p.provider} · rank ${p.rank}${isMedoid ? " · medoid" : ""}</div>
+      <div class="addr">${p.address}<span class="badge">${p.precision}</span>
+        <span class="badge">${fmtMetres(p.medoid_distance)} to medoid</span>
+        <span class="badge">${p.cluster < 0 ? "noise" : "cluster " + p.cluster}</span></div></div>`;
+    list.appendChild(li);
+  });
+  $("components").innerHTML = componentsRow(d.components, d.agreed);
+  if (bounds.length) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+  else note("notes", "No candidates from any provider.");
+}
+
+async function geocode() {
+  const q = $("q").value.trim();
+  if (!q) return;
+  $("go").disabled = true;
+  try {
+    current = await api("/api/geocode", { q, distance: $("distance").value, epsilon: $("epsilon").value, first: $("first").checked ? "1" : "0" });
+    render();
+  } catch (err) {
+    $("notes").innerHTML = "";
+    note("notes", err.message, "error");
+  } finally {
+    $("go").disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------- reverse
+
+function renderReverse() {
+  if (!currentReverse) return;
+  const d = currentReverse, [qlat, qlon] = d.query;
+  $("r-notes").innerHTML = "";
+  d.warnings.forEach(w => note("r-notes", w));
+  $("r-stats").hidden = false;
+  $("r-title").hidden = false;
+  const displacements = d.candidates.features.map(f => f.properties.displacement);
+  $("r-count").textContent = d.candidates.features.length;
+  $("r-agreement").textContent = pct(d.agreement);
+  $("r-radius").textContent = fmtMetres(d.mbc_radius);
+  $("r-nearest").textContent = displacements.length ? fmtMetres(Math.min(...displacements)) : "–";
+  $("r-furthest").textContent = displacements.length ? fmtMetres(Math.max(...displacements)) : "–";
+  $("r-similarity").textContent = pct(d.similarity);
+
+  reverseLayers.clearLayers();
+  L.marker([qlat, qlon]).bindTooltip("the point you asked about").addTo(reverseLayers);
+  if (d.mbc) L.geoJSON(d.mbc, { style: { color: "#374151", weight: 1, dashArray: "4 4", fill: false } }).addTo(reverseLayers);
+  assignColours(d.providers);
+  const list = $("r-candidates");
+  list.innerHTML = "";
+  const bounds = [[qlat, qlon]];
+  const ordered = [...d.candidates.features].sort((a, b) => a.properties.displacement - b.properties.displacement);
+  ordered.forEach(f => {
+    const p = f.properties, [lon, lat] = f.geometry.coordinates, colour = colourFor(p);
+    const isMedoid = sameFeature(f, d.medoid);
+    bounds.push([lat, lon]);
+    L.polyline([[qlat, qlon], [lat, lon]], { color: colour, weight: 2, opacity: .7 }).addTo(reverseLayers);
+    L.circleMarker([lat, lon], { radius: 8, color: isMedoid ? "#111" : "#fff", weight: isMedoid ? 3 : 1.5, fillColor: colour, fillOpacity: .9 })
+      .bindTooltip(`<b>${p.provider}</b> · ${p.precision} · ${fmtMetres(p.displacement)} away<br>${p.address}`).addTo(reverseLayers);
+    const tags = [isMedoid ? "medoid" : "", p.consensus ? "consensus" : ""].filter(Boolean).join(" · ");
+    const li = document.createElement("li");
+    if (isMedoid) li.className = "medoid";
+    li.innerHTML = `<span class="dot" style="background:${colour}"></span><div>
+      <div class="who">${p.provider}${tags ? " · " + tags : ""}</div>
+      <div class="addr">${p.address}<span class="badge">${p.precision}</span>
+        <span class="badge">${fmtMetres(p.displacement)} from the point</span>
+        <span class="badge">${fmtMetres(p.medoid_distance)} to medoid</span>
+        <span class="badge">${pct(p.similarity)} like consensus</span></div></div>`;
+    list.appendChild(li);
+  });
+  $("r-summary").innerHTML = `
+    <p class="hint">${qlat.toFixed(5)}, ${qlon.toFixed(5)} · ${d.distinct} distinct address${d.distinct === 1 ? "" : "es"} after fuzzy de-duplication</p>
+    ${componentsRow(d.components, d.agreed)}`;
+  if (ordered.length) map.fitBounds(bounds, { padding: [60, 60], maxZoom: 19 });
+  else note("r-notes", "No answers from any provider.");
+}
+
+async function reverse(latlng) {
+  lastClick = latlng;
+  $("r-summary").innerHTML = '<p class="hint">Asking the providers…</p>';
+  try {
+    currentReverse = await api("/api/reverse", { lat: latlng.lat.toFixed(6), lon: latlng.lng.toFixed(6), distance: $("r-distance").value });
+    renderReverse();
+  } catch (err) {
+    $("r-notes").innerHTML = "";
+    note("r-notes", err.message, "error");
+  }
+}
+
+// ---------------------------------------------------------------- wiring
+
+$("form").addEventListener("submit", e => { e.preventDefault(); geocode(); });
+for (const id of ["distance", "epsilon"]) {
+  $(id).addEventListener("input", () => {
+    $(id + "-out").textContent = $(id).value + " m";
+    clearTimeout(timer);
+    timer = setTimeout(() => current && geocode(), 250);
+  });
+}
+$("r-distance").addEventListener("input", () => {
+  $("r-distance-out").textContent = $("r-distance").value + " m";
+  clearTimeout(timer);
+  timer = setTimeout(() => lastClick && reverse(lastClick), 250);
+});
+document.querySelectorAll("input[name=colour]").forEach(r => r.addEventListener("change", render));
+$("first").addEventListener("change", () => current && geocode());
+map.on("click", e => { if (tab === "reverse") reverse(e.latlng); });
+
+// #reverse=lat,lon opens the reverse tab on that point; useful for sharing.
+const hash = location.hash.match(/^#reverse=(-?[\d.]+),(-?[\d.]+)$/);
+if (hash) { showTab("reverse"); reverse(L.latLng(+hash[1], +hash[2])); }
+else geocode();
+</script>
+</body>
+</html>

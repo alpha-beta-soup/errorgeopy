@@ -30,6 +30,8 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     provider's name in results; Geocoder.from_instance(name=...). Two
     instances of one service (public and self-hosted Nominatim, several
     Pelias servers) can share a pool. Cache keys use the provider name.
+  - docs/demo.py: an interactive local web demo (standard library server,
+    Leaflet map) of forward and reverse geocoding across providers.
   Requires Python >= 3.9, geopy >= 2.4, Shapely >= 2.0, pyproj >= 3.4,
   scipy >= 1.10, rapidfuzz >= 3.0 (replaces fuzzywuzzy and
   python-Levenshtein). scikit-learn is no longer a dependency.
