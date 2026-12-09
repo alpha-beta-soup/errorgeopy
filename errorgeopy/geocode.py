@@ -56,8 +56,8 @@ class Geocode(CandidateCollection):
     disagreement as single numbers.
     """
 
-    def __init__(self, candidates: CandidatesLike = None) -> None:
-        super().__init__(candidates)
+    def __init__(self, candidates: CandidatesLike = None, query: Any = None) -> None:
+        super().__init__(candidates, query=query)
         self._cache: dict[str, Any] = {}
 
     # ------------------------------------------------------------------ #
@@ -398,7 +398,9 @@ class GeocodeClusters:
         """The candidates that belong to no cluster (only possible with DBSCAN
         and ``min_samples`` above 1).
         """
-        return Geocode(c for c, label in zip(self._geocode, self.labels) if label == -1)
+        return self._geocode._new(
+            c for c, label in zip(self._geocode, self.labels) if label == -1
+        )
 
     @property
     def geometry_collection(self) -> GeometryCollection:
@@ -417,7 +419,7 @@ class GeocodeClusters:
         ``rank``, ``address``, ``precision`` and ``cluster`` (the label,
         ``-1`` for noise) properties."""
         return [
-            c.feature(cluster=int(label))
+            c.feature(cluster=int(label), **self._geocode._query_property())
             for c, label in zip(self._geocode, self.labels)
         ]
 
@@ -437,7 +439,9 @@ class GeocodeClusters:
         n = len(geocode)
         if n < 2:
             self._labels = np.full(n, -1 if n == 0 else 0, dtype=np.int64)
-            self._clusters = [Cluster(0, Geocode(geocode.candidates))] if n == 1 else []
+            self._clusters = (
+                [Cluster(0, geocode._new(geocode.candidates))] if n == 1 else []
+            )
             return
         raw = np.asarray(self._labeller(geocode._projected_xy()), dtype=np.int64)
         if raw.shape != (n,):
@@ -454,7 +458,7 @@ class GeocodeClusters:
         for new_label, members in enumerate(ordered):
             labels[members] = new_label
             clusters.append(
-                Cluster(new_label, Geocode(geocode.candidates[i] for i in members))
+                Cluster(new_label, geocode._new(geocode.candidates[i] for i in members))
             )
         self._labels = labels
         self._clusters = clusters

@@ -4,7 +4,13 @@ import pytest
 from geopy.point import Point as GeopyPoint
 from shapely.geometry import Point
 
-from errorgeopy import Candidate, CandidateCollection, Geocode, ReverseGeocode
+from errorgeopy import (
+    Candidate,
+    CandidateCollection,
+    Geocode,
+    Precision,
+    ReverseGeocode,
+)
 
 from .conftest import make_candidate, make_location
 
@@ -77,6 +83,25 @@ def test_collection_members(high_street):
     assert str(coll).splitlines() == coll.addresses
     assert repr(coll).startswith("CandidateCollection([")
     assert not CandidateCollection()
+
+
+def test_collection_query(high_street):
+    assert CandidateCollection(high_street).query is None
+    coll = Geocode(high_street, query="High Street")
+    assert coll.query == "High Street"
+    assert coll.by_provider("ArcGIS").query == "High Street"
+    assert coll.first_choices().query == "High Street"
+    assert coll.at_least(Precision.UNKNOWN).query == "High Street"
+    assert ReverseGeocode(high_street, query=(1, 2)).dedupe().query == (1, 2)
+    assert "query='High Street'" in repr(coll)
+    assert "query" not in repr(Geocode(high_street))
+    assert coll == Geocode(high_street), "equality is about the candidates"
+    assert all(f["properties"]["query"] == "High Street" for f in coll.features())
+    assert "query" not in Geocode(high_street).features()[0]["properties"]
+    assert (
+        ReverseGeocode(high_street, query=(1, 2)).features()[0]["properties"]["query"]
+        == "(1, 2)"
+    )
 
 
 def test_collection_accepts_none_single_or_iterable(high_street):

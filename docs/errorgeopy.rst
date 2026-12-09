@@ -9,6 +9,14 @@ errorgeopy.geocoders
     :undoc-members:
     :show-inheritance:
 
+errorgeopy.cache
+----------------
+
+.. automodule:: errorgeopy.cache
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 errorgeopy.candidate
 --------------------
 

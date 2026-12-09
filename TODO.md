@@ -5,9 +5,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-- [ ] **Bulk geocoding.** `geocode_many(addresses)` with per-provider rate
-      limiting (geopy `RateLimiter`), retries, and an on-disk cache so re-runs
-      are free. Nominatim's 1 request/second policy makes this necessary.
 - [ ] **Export helpers.** `to_geodataframe()` behind an optional geopandas
       extra; an optional map helper (folium or lonboard) for eyeballing a result.
       (`to_geojson()` exists.)
@@ -19,6 +16,9 @@ Working list, roughly in priority order. Tick things off as they land; keep
       OpenCage, HERE, MapBox and Geocodio are mapped from documentation only;
       record real responses when keys are available and add them to
       tests/test_precision.py.
+- [ ] **Per-provider concurrency.** A `limits.concurrency` setting for
+      providers that allow parallel requests, so bulk runs are not limited to
+      one in-flight request per provider.
 - [ ] **Named provider instances.** The pool dedupes providers by geopy class
       name, so two Nominatim instances (say, a public and a self-hosted server)
       cannot coexist, and provenance cannot tell them apart. Allow a
@@ -56,3 +56,5 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [x] Match precision: `Precision` scale, `Candidate.precision`, `at_least()`,
       `Cluster.precision`, `register_precision()`; ArcGIS asked for `Addr_type`.
 - [x] Agreement score: `Geocode.agreement(distance)` and `medoid_distances`.
+- [x] Bulk geocoding: `geocode_many()`/`reverse_many()`, per-provider rate
+      limits and retries (`limits` block), SQLite `Cache`, `query` on results.

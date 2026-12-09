@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 import warnings
+from collections.abc import Generator
 from typing import Any
 
 import geopy.exc
@@ -13,6 +16,7 @@ from geopy.location import Location as GeopyLocation
 
 import errorgeopy
 from errorgeopy import (
+    Cache,
     Candidate,
     ConfigError,
     Geocode,
@@ -23,9 +27,11 @@ from errorgeopy import (
     default_geocoders,
     expand_env,
 )
-from errorgeopy.geocoders import PROVIDER_DEFAULTS, _action
+from errorgeopy.geocoders import DEFAULT_LIMITS, PROVIDER_DEFAULTS
 
 from .conftest import make_location, some
+
+NO_RETRY = {"limits": {"max_retries": 0}}
 
 # --------------------------------------------------------------------------- #
 # Fakes
@@ -39,28 +45,32 @@ class FakeGeocoder(GeopyGeocoder):  # type: ignore[misc]
         self,
         results: list[GeopyLocation] | None = None,
         error: Exception | None = None,
+        fail_times: int | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self.results: list[GeopyLocation] = results if results is not None else []
         self.error = error
+        self.fail_times = fail_times  # None: always fail when error is set
         self.calls: list[tuple[str, Any, dict[str, Any]]] = []
+        self.times: list[float] = []
+
+    def _answer(self, method: str, query: Any, exactly_one: bool, kwargs: Any) -> Any:
+        self.calls.append((method, query, kwargs))
+        self.times.append(time.monotonic())
+        if self.error and (self.fail_times is None or self.fail_times > 0):
+            if self.fail_times is not None:
+                self.fail_times -= 1
+            raise self.error
+        if exactly_one:
+            return self.results[0] if self.results else None
+        return list(self.results)
 
     def geocode(self, query: Any, *, exactly_one: bool = True, **kwargs: Any) -> Any:
-        self.calls.append(("geocode", query, kwargs))
-        if self.error:
-            raise self.error
-        if exactly_one:
-            return self.results[0] if self.results else None
-        return list(self.results)
+        return self._answer("geocode", query, exactly_one, kwargs)
 
     def reverse(self, query: Any, *, exactly_one: bool = True, **kwargs: Any) -> Any:
-        self.calls.append(("reverse", query, kwargs))
-        if self.error:
-            raise self.error
-        if exactly_one:
-            return self.results[0] if self.results else None
-        return list(self.results)
+        return self._answer("reverse", query, exactly_one, kwargs)
 
 
 class ForwardOnly(GeopyGeocoder):  # type: ignore[misc]
@@ -86,6 +96,7 @@ def test_geocoder_from_name_and_config():
         },
     )
     assert g.name == "Nominatim"
+    assert g.service == "Nominatim"
     assert g.config == {"user_agent": "test"}
     assert g.geocode_kwargs == {"country_codes": "nz"}
     assert g.reverse_kwargs == {"language": "en"}
@@ -105,6 +116,7 @@ def test_geocoder_from_instance():
     fake = FakeGeocoder()
     g = Geocoder.from_instance(fake, {"geocode": {"exactly_one": False}})
     assert g.name == "FakeGeocoder"
+    assert g.service == "FakeGeocoder"
     assert g.geocoder is fake
     assert g.geocode_kwargs == {"exactly_one": False}
     with pytest.raises(TypeError):
@@ -112,8 +124,91 @@ def test_geocoder_from_instance():
 
 
 def test_geocoder_unknown_service():
+    g = Geocoder("NoSuchService")
+    assert g.service == "NoSuchService"
     with pytest.raises(geopy.exc.GeocoderNotFound):
-        _ = Geocoder("NoSuchService").geocoder
+        _ = g.geocoder
+
+
+# --------------------------------------------------------------------------- #
+# Limits: rate limiting and retries
+# --------------------------------------------------------------------------- #
+
+
+def test_limits_defaults_and_provider_defaults():
+    assert Geocoder("ArcGIS").limits == DEFAULT_LIMITS
+    assert Geocoder("ArcGIS").geocode_kwargs == {"out_fields": ["Addr_type", "Type"]}
+    nominatim = Geocoder("Nominatim", {"user_agent": "t"})
+    assert nominatim.limits == {**DEFAULT_LIMITS, "min_delay_seconds": 1.0}
+    assert nominatim.config == {"user_agent": "t"}, "limits are not passed to geopy"
+    # configuration overrides provider defaults, which override the defaults
+    g = Geocoder("Nominatim", {"user_agent": "t", "limits": {"min_delay_seconds": 0}})
+    assert g.limits == {**DEFAULT_LIMITS, "min_delay_seconds": 0}
+    g = Geocoder.from_instance(FakeGeocoder(), {"limits": {"max_retries": 5}})
+    assert g.limits == {**DEFAULT_LIMITS, "max_retries": 5}
+    with pytest.raises(ConfigError, match="unknown limits"):
+        Geocoder("ArcGIS", {"limits": {"requests_per_second": 1}})
+
+
+def test_provider_defaults_follow_the_instance_class():
+    """Defaults are selected by the geopy class, whatever the provider is
+    called."""
+    FakeNominatim = type("Nominatim", (FakeGeocoder,), {})
+    g = Geocoder("osm", instance=FakeNominatim())
+    assert g.service == "Nominatim"
+    assert g.limits["min_delay_seconds"] == 1.0
+
+
+def test_rate_limit_spaces_calls():
+    fake = FakeGeocoder([make_location("a", 0, 0)])
+    g = Geocoder.from_instance(fake, {"limits": {"min_delay_seconds": 0.05}})
+    for _ in range(3):
+        g.call("geocode", "q")
+    gaps = [b - a for a, b in zip(fake.times, fake.times[1:])]
+    assert all(gap >= 0.045 for gap in gaps), gaps
+    assert g.limiter is g.limiter, "one limiter per geocoder"
+
+
+def test_rate_limit_is_shared_by_geocode_and_reverse():
+    fake = FakeGeocoder([make_location("a", 0, 0)])
+    g = Geocoder.from_instance(fake, {"limits": {"min_delay_seconds": 0.05}})
+    g.call("geocode", "q")
+    g.call("reverse", (0, 0))
+    assert fake.times[1] - fake.times[0] >= 0.045
+
+
+def test_retries_on_service_errors():
+    fake = FakeGeocoder(
+        [make_location("a", 0, 0)],
+        error=geopy.exc.GeocoderTimedOut("slow"),
+        fail_times=2,
+    )
+    g = Geocoder.from_instance(
+        fake, {"limits": {"max_retries": 2, "error_wait_seconds": 0}}
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert g.call("geocode", "q") == fake.results
+    assert len(fake.calls) == 3, "two failures, then success"
+
+
+def test_retries_exhausted_then_skipped_or_raised():
+    fake = FakeGeocoder(error=geopy.exc.GeocoderTimedOut("slow"))
+    g = Geocoder.from_instance(
+        fake, {"limits": {"max_retries": 1, "error_wait_seconds": 0}}
+    )
+    with pytest.warns(UserWarning, match="FakeGeocoder.geocode failed"):
+        assert g.call("geocode", "q") is None
+    assert len(fake.calls) == 2
+    with pytest.raises(geopy.exc.GeocoderTimedOut):
+        g.call("geocode", "q", skip_errors=False)
+
+
+def test_programming_errors_are_not_retried():
+    fake = FakeGeocoder(error=ValueError("bug"))
+    with pytest.raises(ValueError):
+        Geocoder.from_instance(fake).call("geocode", "q")
+    assert len(fake.calls) == 1
 
 
 # --------------------------------------------------------------------------- #
@@ -166,32 +261,32 @@ def test_pool_keeps_unexpanded_config_and_fails_early(monkeypatch, tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# _action
+# Geocoder.call
 # --------------------------------------------------------------------------- #
 
 
-def test_action_flattens_results():
+def call(
+    geocoder: GeopyGeocoder, *args: Any, **kwargs: Any
+) -> list[GeopyLocation] | None:
+    return Geocoder.from_instance(geocoder, NO_RETRY).call(*args, **kwargs)
+
+
+def test_call_flattens_results():
     loc = make_location("a", 0, 0)
-    assert _action(FakeGeocoder([loc]), "q", "geocode") == [loc]
-    assert _action(FakeGeocoder([loc]), "q", "geocode", {"exactly_one": False}) == [loc]
-    assert _action(FakeGeocoder([]), "q", "geocode") == []
-    assert _action(ForwardOnly(), "q", "reverse") == []
+    assert call(FakeGeocoder([loc]), "geocode", "q") == [loc]
+    assert call(FakeGeocoder([loc]), "geocode", "q", {"exactly_one": False}) == [loc]
+    assert call(FakeGeocoder([]), "geocode", "q") == []
+    assert call(ForwardOnly(), "reverse", "q") == []
     with pytest.raises(AttributeError):
-        _action(FakeGeocoder(), "q", "nonsense")
+        call(FakeGeocoder(), "nonsense", "q")
 
 
-def test_action_skips_service_errors_with_warning():
+def test_call_skips_service_errors_with_warning():
     g = FakeGeocoder(error=geopy.exc.GeocoderTimedOut("slow"))
     with pytest.warns(UserWarning, match="FakeGeocoder.geocode failed"):
-        assert _action(g, "q", "geocode") == []
+        assert call(g, "geocode", "q") is None
     with pytest.raises(geopy.exc.GeocoderTimedOut):
-        _action(g, "q", "geocode", skip_errors=False)
-
-
-def test_action_does_not_swallow_programming_errors():
-    g = FakeGeocoder(error=ValueError("bug"))
-    with pytest.raises(ValueError):
-        _action(g, "q", "geocode")
+        call(g, "geocode", "q", skip_errors=False)
 
 
 # --------------------------------------------------------------------------- #
@@ -346,7 +441,7 @@ def test_arcgis_is_asked_for_addr_type():
     FakeArcGIS = type("ArcGIS", (FakeGeocoder,), {})
     fake = FakeArcGIS([make_location("a", 0, 0)])
     GeocoderPool(geocoders=[fake]).geocode("q")
-    assert fake.calls[-1][2] == PROVIDER_DEFAULTS["ArcGIS"]["geocode_kwargs"]
+    assert fake.calls[-1][2] == PROVIDER_DEFAULTS["ArcGIS"]["geocode"]
     assert fake.calls[-1][2] == {"out_fields": ["Addr_type", "Type"]}
     # configuration and per-call arguments win over the defaults
     pool = GeocoderPool(
@@ -386,7 +481,7 @@ def test_geocode_skips_failing_provider(high_street):
     good = FakeGeocoder([high_street[0].location])
     bad = FakeGeocoder(error=geopy.exc.GeocoderUnavailable("down"))
     pool = GeocoderPool(
-        geocoders=[Geocoder("good", instance=good), Geocoder("bad", instance=bad)]
+        geocoders=[Geocoder("good", instance=good), Geocoder("bad", NO_RETRY, bad)]
     )
     with pytest.warns(UserWarning, match="FakeGeocoder.geocode failed"):
         result = pool.geocode("q")
@@ -395,7 +490,9 @@ def test_geocode_skips_failing_provider(high_street):
 
 def test_geocode_raises_when_skip_errors_false(high_street):
     bad = FakeGeocoder(error=geopy.exc.GeocoderQuotaExceeded("quota"))
-    pool = GeocoderPool(geocoders=[bad], skip_errors=False)
+    pool = GeocoderPool(
+        geocoders=[Geocoder.from_instance(bad, NO_RETRY)], skip_errors=False
+    )
     with pytest.raises(geopy.exc.GeocoderQuotaExceeded):
         pool.geocode("q")
 
@@ -424,6 +521,222 @@ def test_reverse_merges_results(petone):
     assert all(isinstance(a, Candidate) for a in result)
     assert [(c.provider, c.rank) for c in result] == [("A", 0), ("A", 1), ("B", 0)]
     assert len(result.dedupe()) <= 3
+    assert result.query == (-41.2296258, 174.8828724)
+
+
+def test_results_carry_their_query(high_street):
+    pool = GeocoderPool(geocoders=[FakeGeocoder([high_street[0].location])])
+    result = pool.geocode("High Street")
+    assert result.query == "High Street"
+    assert result.first_choices().query == "High Street"
+    assert result.clusters()[0].members.query == "High Street"
+    assert result.features()[0]["properties"]["query"] == "High Street"
+    assert result.clusters().features()[0]["properties"]["query"] == "High Street"
+    assert "query='High Street'" in repr(result)
+
+
+# --------------------------------------------------------------------------- #
+# Cache
+# --------------------------------------------------------------------------- #
+
+
+def test_pool_cache_argument(tmp_path):
+    assert GeocoderPool(geocoders=[FakeGeocoder()]).cache is None
+    cache = Cache()
+    assert GeocoderPool(geocoders=[FakeGeocoder()], cache=cache).cache is cache
+    path = tmp_path / "geocodes.sqlite"
+    pool = GeocoderPool(geocoders=[FakeGeocoder()], cache=path)
+    assert some(pool.cache).path == str(path)
+    assert path.exists()
+
+
+def test_cache_avoids_repeat_requests(high_street):
+    fake = FakeGeocoder([c.location for c in high_street])
+    pool = GeocoderPool(geocoders=[fake], cache=Cache())
+    first = pool.geocode("q", exactly_one=False)
+    second = pool.geocode("q", exactly_one=False)
+    assert len(fake.calls) == 1
+    assert second == first
+    assert second.candidates == first.candidates
+    assert second[0].precision == first[0].precision
+    assert second[0].raw == first[0].raw
+    # different arguments are a different request
+    pool.geocode("q", exactly_one=True)
+    assert len(fake.calls) == 2
+    pool.geocode("other")
+    assert len(fake.calls) == 3
+    pool.reverse("q")
+    assert len(fake.calls) == 4
+    assert len(some(pool.cache)) == 4
+
+
+def test_cache_stores_no_match_but_not_failures():
+    empty = FakeGeocoder([])
+    pool = GeocoderPool(geocoders=[empty], cache=Cache())
+    pool.geocode("q")
+    pool.geocode("q")
+    assert len(empty.calls) == 1, "no match is cached"
+    bad = FakeGeocoder(error=geopy.exc.GeocoderUnavailable("down"))
+    pool = GeocoderPool(
+        geocoders=[Geocoder.from_instance(bad, NO_RETRY)], cache=Cache()
+    )
+    with pytest.warns(UserWarning):
+        pool.geocode("q")
+    with pytest.warns(UserWarning):
+        pool.geocode("q")
+    assert len(bad.calls) == 2, "a failure is not cached"
+
+
+def test_cache_is_keyed_by_provider_and_config(high_street):
+    loc = [high_street[0].location]
+    cache = Cache()
+    a = FakeGeocoder(loc)
+    GeocoderPool(geocoders=[Geocoder("A", {"domain": "one"}, a)], cache=cache).geocode(
+        "q"
+    )
+    b = FakeGeocoder(loc)
+    GeocoderPool(geocoders=[Geocoder("A", {"domain": "two"}, b)], cache=cache).geocode(
+        "q"
+    )
+    assert len(a.calls) == len(b.calls) == 1, "different configuration, different key"
+    c = FakeGeocoder(loc)
+    GeocoderPool(geocoders=[Geocoder("A", {"domain": "one"}, c)], cache=cache).geocode(
+        "q"
+    )
+    assert c.calls == [], "same configuration, cache hit"
+
+
+def test_cache_hits_skip_the_rate_limit(high_street):
+    fake = FakeGeocoder([high_street[0].location])
+    g = Geocoder.from_instance(fake, {"limits": {"min_delay_seconds": 0.2}})
+    pool = GeocoderPool(geocoders=[g], cache=Cache())
+    pool.geocode("q")
+    start = time.monotonic()
+    pool.geocode("q")
+    assert time.monotonic() - start < 0.1
+
+
+# --------------------------------------------------------------------------- #
+# Bulk geocoding
+# --------------------------------------------------------------------------- #
+
+
+def test_geocode_many_in_order_with_queries(high_street):
+    locations = [c.location for c in high_street]
+    a = FakeGeocoder(locations[:1])
+    b = FakeGeocoder(locations[1:2])
+    pool = GeocoderPool(
+        geocoders=[Geocoder("A", instance=a), Geocoder("B", instance=b)]
+    )
+    queries = [f"query {i}" for i in range(10)]
+    lazy = pool.geocode_many(queries)
+    assert not isinstance(lazy, list), "lazy"
+    results = list(lazy)
+    assert [r.query for r in results] == queries
+    assert all(isinstance(r, Geocode) for r in results)
+    assert all(r.providers == ["A", "B"] for r in results)
+    assert [q for _, q, _ in a.calls] == queries, (
+        "each provider sees every query, in order"
+    )
+    assert [q for _, q, _ in b.calls] == queries
+
+
+def test_geocode_many_dedupes_queries(high_street):
+    fake = FakeGeocoder([high_street[0].location])
+    pool = GeocoderPool(geocoders=[fake])
+    results = list(pool.geocode_many(["a", "b", "a", "a", "c", "b"]))
+    assert [r.query for r in results] == ["a", "b", "a", "a", "c", "b"]
+    assert [q for _, q, _ in fake.calls] == ["a", "b", "c"]
+    assert results[0] is results[2] is results[3]
+
+
+def test_geocode_many_edge_cases(high_street):
+    fake = FakeGeocoder([high_street[0].location])
+    assert list(GeocoderPool(geocoders=[fake]).geocode_many([])) == []
+    empty_pool = GeocoderPool(geocoders=[])
+    results = list(empty_pool.geocode_many(["a", "b"]))
+    assert [(r.query, len(r)) for r in results] == [("a", 0), ("b", 0)]
+    # a generator input, and per-call keyword arguments
+    results = list(
+        GeocoderPool(geocoders=[fake]).geocode_many((q for q in "xy"), language="mi")
+    )
+    assert len(results) == 2
+    assert fake.calls[-1][2] == {"language": "mi"}
+
+
+def test_reverse_many(petone):
+    fake = FakeGeocoder([c.location for c in petone])
+    pool = GeocoderPool(geocoders=[fake])
+    points = [(-41.23, 174.88), (-41.22, 174.87)]
+    results = list(pool.reverse_many(points, exactly_one=False))
+    assert all(isinstance(r, ReverseGeocode) for r in results)
+    assert [r.query for r in results] == points
+    assert all(len(r) == 4 for r in results)
+    assert [m for m, _, _ in fake.calls] == ["reverse", "reverse"]
+
+
+def test_geocode_many_runs_providers_in_parallel(high_street):
+    loc = [high_street[0].location]
+    slow = {"limits": {"min_delay_seconds": 0.05}}
+    pool = GeocoderPool(
+        geocoders=[
+            Geocoder("A", slow, FakeGeocoder(loc)),
+            Geocoder("B", slow, FakeGeocoder(loc)),
+            Geocoder("C", slow, FakeGeocoder(loc)),
+        ]
+    )
+    start = time.monotonic()
+    results = list(pool.geocode_many([f"q{i}" for i in range(6)]))
+    elapsed = time.monotonic() - start
+    assert len(results) == 6
+    # six queries at 50 ms each is 300 ms per provider; in series it would be
+    # 900 ms
+    assert 0.2 < elapsed < 0.7, elapsed
+
+
+def test_geocode_many_uses_the_cache(high_street):
+    fake = FakeGeocoder([high_street[0].location])
+    pool = GeocoderPool(geocoders=[fake], cache=Cache())
+    list(pool.geocode_many(["a", "b"]))
+    list(pool.geocode_many(["b", "c", "a"]))
+    assert [q for _, q, _ in fake.calls] == ["a", "b", "c"]
+
+
+def test_geocode_many_propagates_errors_and_stops_workers(high_street):
+    bad = FakeGeocoder(error=geopy.exc.GeocoderQuotaExceeded("quota"))
+    good = FakeGeocoder([high_street[0].location])
+    pool = GeocoderPool(
+        geocoders=[Geocoder("bad", NO_RETRY, bad), Geocoder("good", instance=good)],
+        skip_errors=False,
+    )
+    before = threading.active_count()
+    with pytest.raises(geopy.exc.GeocoderQuotaExceeded):
+        list(pool.geocode_many([f"q{i}" for i in range(50)]))
+    time.sleep(0.05)
+    assert threading.active_count() <= before + 1, "workers have stopped"
+    # with skip_errors, a failing provider simply contributes nothing
+    pool = GeocoderPool(
+        geocoders=[Geocoder("bad", NO_RETRY, bad), Geocoder("good", instance=good)]
+    )
+    with pytest.warns(UserWarning):
+        results = list(pool.geocode_many(["a", "b"]))
+    assert [r.providers for r in results] == [["good"], ["good"]]
+
+
+def test_geocode_many_can_be_abandoned(high_street):
+    fake = FakeGeocoder([high_street[0].location])
+    pool = GeocoderPool(
+        geocoders=[Geocoder("A", {"limits": {"min_delay_seconds": 0.01}}, fake)]
+    )
+    results = pool.geocode_many([f"q{i}" for i in range(1000)])
+    first = next(results)
+    assert first.query == "q0"
+    assert isinstance(results, Generator)
+    results.close()
+    time.sleep(0.05)
+    calls = len(fake.calls)
+    time.sleep(0.05)
+    assert len(fake.calls) == calls, "no more requests after the generator is closed"
 
 
 # --------------------------------------------------------------------------- #
@@ -458,6 +771,20 @@ def test_live_geocode_from_configfile(configfile):
         result = pool.geocode(query)
         assert isinstance(result, Geocode)
         assert result.multipoint is None or result.multipoint.is_valid
+
+
+@pytest.mark.network
+def test_live_geocode_many(configfile):
+    pool = GeocoderPool.fromfile(configfile)
+    queries = [
+        "Lower Hutt, New Zealand",
+        "Petone, New Zealand",
+        "Lower Hutt, New Zealand",
+    ]
+    results = list(pool.geocode_many(queries))
+    assert [r.query for r in results] == queries
+    assert results[0] is results[2]
+    assert all(len(r) >= 1 for r in results)
 
 
 @pytest.mark.network

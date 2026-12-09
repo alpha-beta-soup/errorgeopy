@@ -153,11 +153,52 @@ medoid, from 1 when everyone agrees down to `1/n` when nobody does. Choose
 `d` to suit the question: tens of metres for "is this the same building?",
 a kilometre for "is this the same neighbourhood?".
 
+### Bulk geocoding
+
+`geocode_many` and `reverse_many` take any iterable of queries and yield one
+result per query, in order, as each completes. Each provider works through
+the list in its own thread at its own rate limit, so Nominatim's one request
+per second never holds ArcGIS back, and a long list starts producing results
+at once. Identical queries are sent once. Every result knows its `query`,
+which also appears in its GeoJSON features, so a whole batch can be written
+out as one feature collection.
+
+```python
+from tqdm import tqdm  # optional: any iterable wrapper will do
+
+pool = GeocoderPool.fromfile("config.yml", cache="geocodes.sqlite")
+addresses = [line.strip() for line in open("addresses.txt")]
+
+features = []
+for result in tqdm(pool.geocode_many(addresses), total=len(addresses)):
+    print(result.query, result.agreement(100), result.precisions)
+    features += result.clusters().features()
+```
+
+The `cache` argument names a SQLite file (or an `errorgeopy.Cache`) in which
+every provider's answers are kept, keyed by provider, configuration, method,
+arguments and query, so re-running a batch, or geocoding the same address
+again next week, sends no requests. "No match" is cached; failures are not.
+`Cache(path, max_age=...)` expires old entries, since providers' answers do
+change over time.
+
+### Rate limits and retries
+
+Every provider's calls pass through geopy's `RateLimiter`. A `limits` block
+in the configuration sets `min_delay_seconds` between requests to that
+provider, and `max_retries` and `error_wait_seconds` for service errors
+(timeouts, quota, outages); the defaults are no delay, two retries, five
+seconds apart. Nominatim defaults to a one second delay, as its usage policy
+asks. The limit belongs to the provider, so it applies to single `geocode`
+calls in your own loop as well as to batches, and to `geocode` and `reverse`
+together.
+
 ### Configuring providers
 
 Anything geopy supports can be used. Configuration is keyed by geopy geocoder
 name; the `geocode` and `reverse` keys hold keyword arguments for those
-methods, and everything else goes to the geocoder's constructor. Values may
+methods, `limits` holds the rate limit and retry settings, and everything
+else goes to the geocoder's constructor. Values may
 refer to environment variables as `${NAME}` or `${NAME:-default}`, so API keys
 can stay out of the file.
 
@@ -168,11 +209,15 @@ Nominatim:
   geocode:
     country_codes: nz
     exactly_one: false
+  limits:
+    min_delay_seconds: 1.0
 ArcGIS:
   geocode:
     exactly_one: true
 GoogleV3:
   api_key: ${GOOGLE_API_KEY}
+  limits:
+    max_retries: 5
 ```
 
 ```python
@@ -185,11 +230,11 @@ pool = GeocoderPool(geocoders=[Nominatim(user_agent="my-application"), Photon()]
 ```
 
 A reference to an unset variable with no default raises `ConfigError` when the
-pool is built, not when the first query fails. Providers that fail at query
-time (timeouts, quota, outages) are skipped with a warning by default; pass
+pool is built, not when the first query fails. Providers that still fail
+after their retries are skipped with a warning by default; pass
 `skip_errors=False` to raise instead. Please respect each provider's usage
 policy, in particular Nominatim's request for a descriptive user agent and at
-most one request per second.
+most one request per second (which is the default delay for it).
 
 ## Why?
 

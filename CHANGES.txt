@@ -44,6 +44,23 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     and address properties), on Geocode and ReverseGeocode (a
     FeatureCollection) and on GeocodeClusters (a FeatureCollection with a
     cluster label per feature); to_geojson() serialises them.
+  - Bulk geocoding. GeocoderPool.geocode_many() and reverse_many() yield one
+    result per query, in order, lazily, with one worker thread per provider
+    so that each provider runs at its own rate limit; identical queries are
+    sent once. Results carry their query (CandidateCollection.query), which
+    also appears in GeoJSON features.
+  - Rate limits and retries. Every provider's calls go through geopy's
+    RateLimiter. A "limits" configuration block (min_delay_seconds,
+    max_retries, error_wait_seconds) sets them per provider; the defaults
+    are no delay and two retries five seconds apart, and Nominatim defaults
+    to a one second delay per its usage policy. Geocoder.call() replaces the
+    private _action helper; Geocoder.service and Geocoder.limits are new.
+    PROVIDER_DEFAULTS is keyed by configuration block (geocode, reverse,
+    limits) and merged into each Geocoder at construction.
+  - Cache. GeocoderPool(cache=path_or_Cache) keeps every provider's answers
+    in a SQLite file (standard library only), keyed by provider,
+    configuration, method, arguments and query; no match is cached, failures
+    are not; Cache(max_age=...) expires entries.
   - Agreement score. Geocode.agreement(distance) is the share of candidates
     within distance metres of the medoid, a dimensionless companion to
     mbc_radius; Geocode.medoid_distances gives the distances it is built from.

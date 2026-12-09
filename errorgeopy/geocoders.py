@@ -1,9 +1,9 @@
 """Contains the `Geocoder` and `GeocoderPool` classes, representing one, and a
 pool of pre-configured geocoders, respectively.
 
-`Geocoder` is a very thin piece of wrapping over
-`geopy.geocoders.base.Geocoder` that primarily just initialises a geopy
-geocoder by referring to it by name and passing configuration.
+`Geocoder` is a thin piece of wrapping over `geopy.geocoders.base.Geocoder`
+that initialises a geopy geocoder by referring to it by name and passing
+configuration, and applies a rate limit and retries to its calls.
 
 `GeocoderPool` coordinates reading of configuration (file or dictionary) of a
 suite of geocoders that you should configure, although a small number are
@@ -17,9 +17,10 @@ name of the geocoder that produced it and the precision it claims.
 Configuration values may refer to environment variables as ``${NAME}`` or
 ``${NAME:-default}``, so that API keys can be kept out of configuration files.
 
-A few providers need to be asked for the fields that reveal match precision;
-``PROVIDER_DEFAULTS`` holds those keyword arguments, which the pool applies
-unless the configuration overrides them.
+A few providers need particular settings to behave well: Nominatim asks for
+at most one request per second, and ArcGIS only reports match precision when
+asked. ``PROVIDER_DEFAULTS`` holds those settings, which apply unless the
+configuration overrides them.
 
 .. moduleauthor Richard Law <richard.m.law@gmail.com>
 """
@@ -29,7 +30,9 @@ from __future__ import annotations
 import copy
 import json
 import os
+import queue
 import re
+import threading
 import warnings
 from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -37,31 +40,49 @@ from pathlib import Path
 from typing import IO, Any, Callable, TypeVar, Union
 
 import geopy.exc
+from geopy.extra.rate_limiter import RateLimiter
 from geopy.geocoders import get_geocoder_for_service
 from geopy.geocoders.base import Geocoder as GeopyGeocoder
 from geopy.location import Location as GeopyLocation
 
 from errorgeopy import __version__
+from errorgeopy.cache import Cache, canonical
 from errorgeopy.candidate import Candidate
 from errorgeopy.geocode import Geocode
 from errorgeopy.reverse import ReverseGeocode
 
 USER_AGENT = f"errorgeopy/{__version__}"
 
-PROVIDER_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
-    "ArcGIS": {"geocode_kwargs": {"out_fields": ["Addr_type", "Type"]}},
-}
-"""Keyword arguments applied to ``geocode`` and ``reverse`` calls of
-particular geopy geocoder classes when neither the configuration nor the call
-sets them. ArcGIS only reports its ``Addr_type`` (the basis of
-:class:`~errorgeopy.Precision` for that provider) when ``out_fields`` asks
-for it."""
-
 Config = Mapping[str, Any]
 ConfigParser = Callable[[IO[str]], Any]
 T = TypeVar("T")
+R = TypeVar("R", Geocode, ReverseGeocode)
 
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+_RESERVED_KEYS = ("geocode", "reverse", "limits")
+
+PROVIDER_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
+    "Nominatim": {"limits": {"min_delay_seconds": 1.0}},
+    "ArcGIS": {"geocode": {"out_fields": ["Addr_type", "Type"]}},
+}
+"""Per-service defaults for the ``geocode``, ``reverse`` and ``limits``
+configuration blocks, keyed by geopy geocoder class name, applied beneath
+whatever the configuration sets. Nominatim's usage policy asks for at most
+one request per second. ArcGIS only reports its ``Addr_type`` (the basis of
+:class:`~errorgeopy.Precision` for that provider) when ``out_fields`` asks
+for it."""
+
+DEFAULT_LIMITS: dict[str, Any] = {
+    "min_delay_seconds": 0.0,
+    "max_retries": 2,
+    "error_wait_seconds": 5.0,
+}
+"""The ``limits`` applied to every provider beneath :data:`PROVIDER_DEFAULTS`
+and the configuration: no delay between requests, and two retries, five
+seconds apart, on service errors (timeouts, quota, unavailability)."""
+
+_WINDOW = 256
+"""How far ahead of the slowest provider a faster one may run in a batch."""
 
 
 class ConfigError(ValueError):
@@ -104,7 +125,8 @@ def default_geocoders() -> list[GeopyGeocoder]:
 
     Note that each of these services has a usage policy; in particular
     Nominatim asks for a descriptive user agent and at most one request per
-    second. Pass your own configured geocoders for anything beyond light use.
+    second (which :data:`PROVIDER_DEFAULTS` applies). Pass your own
+    configured geocoders for anything beyond light use.
     """
     from geopy.geocoders import ArcGIS, Nominatim, Photon
 
@@ -115,72 +137,24 @@ def default_geocoders() -> list[GeopyGeocoder]:
     ]
 
 
-def _action(
-    geocoder: GeopyGeocoder,
-    query: Any,
-    method: str,
-    kwargs: Mapping[str, Any] | None = None,
-    skip_errors: bool = True,
-) -> list[GeopyLocation]:
-    """Private function, performs a geocoding action.
-
-    Args:
-        geocoder: A geocoder to run a query against.
-        query: The address (forward) or location (reverse) to geocode.
-        method: The name of the method to call on the geocoder (e.g.
-            "reverse", "geocode").
-        kwargs: Keyword arguments for the method.
-        skip_errors: If a service error (timeout, quota, unavailable,
-            authentication) is encountered, controls whether the exception is
-            raised, or whether a warning is emitted and the service's result
-            is treated as empty.
-    """
-    func = getattr(geocoder, method, None)
-    if not callable(func):
-        raise AttributeError(f"{type(geocoder).__name__} has no method {method!r}")
+def _service_name(name: str) -> str:
+    """The geopy geocoder class name for a service name, without building
+    the geocoder; the name itself if geopy does not know it."""
     try:
-        result = func(query, **(kwargs or {}))
-    except geopy.exc.GeocoderServiceError as exc:
-        if not skip_errors:
-            raise
-        warnings.warn(
-            f"{type(geocoder).__name__}.{method} failed and was skipped: {exc!r}",
-            stacklevel=2,
-        )
-        return []
-    except NotImplementedError:
-        return []
-    if not result:
-        return []
-    return list(result) if isinstance(result, list) else [result]
-
-
-def _geocode(
-    geocoder: GeopyGeocoder,
-    query: Any,
-    kwargs: Mapping[str, Any] | None = None,
-    skip_errors: bool = True,
-) -> list[GeopyLocation]:
-    """Private function, forward geocodes a string address."""
-    return _action(geocoder, query, "geocode", kwargs, skip_errors)
-
-
-def _reverse(
-    geocoder: GeopyGeocoder,
-    query: Any,
-    kwargs: Mapping[str, Any] | None = None,
-    skip_errors: bool = True,
-) -> list[GeopyLocation]:
-    """Private function, reverse geocodes a point."""
-    return _action(geocoder, query, "reverse", kwargs, skip_errors)
+        cls: type[GeopyGeocoder] = get_geocoder_for_service(name)
+    except geopy.exc.GeocoderNotFound:
+        return name
+    return cls.__name__
 
 
 class Geocoder:
     """A single geocoder exposing access to a geocoding web service with geopy.
     Thin wrapping over the geopy geocoders, holding the keyword arguments to
-    use for ``geocode`` and ``reverse`` calls alongside the geopy instance.
-    Used by :class:`GeocoderPool`. The base ``geopy.geocoders.base.Geocoder``
-    object can be obtained via the ``geocoder`` attribute.
+    use for ``geocode`` and ``reverse`` calls alongside the geopy instance,
+    and applying a rate limit and retries to every call through
+    ``geopy.extra.rate_limiter.RateLimiter``. Used by :class:`GeocoderPool`.
+    The base ``geopy.geocoders.base.Geocoder`` object can be obtained via the
+    ``geocoder`` attribute.
     """
 
     def __init__(
@@ -193,28 +167,49 @@ class Geocoder:
 
         Args:
             name: Name of the geocoding service. Must be a name used by geopy
-                (e.g. "Nominatim", "ArcGIS", "GoogleV3").
+                (e.g. "Nominatim", "ArcGIS", "GoogleV3") unless ``instance``
+                is given.
             config: Configuration for that geocoder, meeting the geopy API.
                 The keys ``geocode`` and ``reverse`` are reserved for keyword
-                arguments to those methods; all other keys are passed to the
-                geopy geocoder's constructor. ``${NAME}`` references to
-                environment variables are expanded.
+                arguments to those methods, and ``limits`` for
+                ``min_delay_seconds`` (between requests), ``max_retries``
+                and ``error_wait_seconds`` (on service errors); all other
+                keys are passed to the geopy geocoder's constructor.
+                ``${NAME}`` references to environment variables are
+                expanded. :data:`PROVIDER_DEFAULTS` applies beneath.
             instance: an already-constructed geopy geocoder to use instead of
                 building one from ``config``.
         """
         self._name = name
-        expanded: dict[str, Any] = expand_env(dict(config or {}))
-        self._geocode_kwargs: dict[str, Any] = dict(expanded.pop("geocode", None) or {})
-        self._reverse_kwargs: dict[str, Any] = dict(expanded.pop("reverse", None) or {})
-        self._config = expanded
         self._instance = instance
+        self._service = (
+            type(instance).__name__ if instance is not None else _service_name(name)
+        )
+        expanded: dict[str, Any] = expand_env(dict(config or {}))
+        defaults = PROVIDER_DEFAULTS.get(self._service, {})
+        blocks = {
+            key: {**defaults.get(key, {}), **(expanded.pop(key, None) or {})}
+            for key in _RESERVED_KEYS
+        }
+        self._geocode_kwargs = blocks["geocode"]
+        self._reverse_kwargs = blocks["reverse"]
+        self._limits = {**DEFAULT_LIMITS, **blocks["limits"]}
+        unknown = set(self._limits) - set(DEFAULT_LIMITS)
+        if unknown:
+            raise ConfigError(
+                f"unknown limits for {name!r}: {sorted(unknown)}; "
+                f"choose from {sorted(DEFAULT_LIMITS)}"
+            )
+        self._config = expanded
+        self._limiter: RateLimiter | None = None
+        self._limiter_lock = threading.Lock()
 
     @classmethod
     def from_instance(
         cls, geocoder: GeopyGeocoder, config: Config | None = None
     ) -> Geocoder:
         """Wraps an existing geopy geocoder instance, optionally with
-        ``geocode`` and ``reverse`` keyword arguments in ``config``.
+        ``geocode``, ``reverse`` and ``limits`` blocks in ``config``.
         """
         if not isinstance(geocoder, GeopyGeocoder):
             raise TypeError(
@@ -238,29 +233,104 @@ class Geocoder:
 
     @property
     def name(self) -> str:
-        """The string name of the geocoder."""
+        """The string name of the geocoder, as it appears in
+        :attr:`Candidate.provider <errorgeopy.Candidate.provider>`."""
         return self._name
 
     @property
+    def service(self) -> str:
+        """The geopy geocoder class name (for example ``"Nominatim"``), which
+        selects the provider defaults and the precision mapping."""
+        return self._service
+
+    @property
     def config(self) -> dict[str, Any]:
-        """The configuration of the geocoder (less the kwargs for the
-        ``geocode`` and ``reverse`` methods), as a dictionary, with
+        """The configuration of the geocoder (less the ``geocode``,
+        ``reverse`` and ``limits`` blocks), as a dictionary, with
         environment variables expanded.
         """
         return self._config
 
     @property
     def geocode_kwargs(self) -> dict[str, Any]:
-        """Keyword arguments used for ``geocode`` calls."""
+        """Keyword arguments used for ``geocode`` calls, provider defaults
+        included."""
         return self._geocode_kwargs
 
     @property
     def reverse_kwargs(self) -> dict[str, Any]:
-        """Keyword arguments used for ``reverse`` calls."""
+        """Keyword arguments used for ``reverse`` calls, provider defaults
+        included."""
         return self._reverse_kwargs
+
+    @property
+    def limits(self) -> dict[str, Any]:
+        """The effective ``min_delay_seconds``, ``max_retries`` and
+        ``error_wait_seconds``."""
+        return self._limits
+
+    def _dispatch(self, method: str, query: Any, **kwargs: Any) -> Any:
+        return getattr(self.geocoder, method)(query, **kwargs)
+
+    @property
+    def limiter(self) -> RateLimiter:
+        """The ``RateLimiter`` through which every call to this geocoder
+        passes: one per geocoder, shared by ``geocode`` and ``reverse``, so
+        the delay applies to the service, not the method."""
+        with self._limiter_lock:
+            if self._limiter is None:
+                self._limiter = RateLimiter(
+                    self._dispatch, swallow_exceptions=False, **self._limits
+                )
+            return self._limiter
+
+    def call(
+        self,
+        method: str,
+        query: Any,
+        kwargs: Mapping[str, Any] | None = None,
+        skip_errors: bool = True,
+    ) -> list[GeopyLocation] | None:
+        """Performs ``method`` (``"geocode"`` or ``"reverse"``) on the
+        geocoder with the rate limit and retries applied, returning its
+        results as a list.
+
+        Args:
+            method: the name of the method to call on the geopy geocoder.
+            query: the address (forward) or location (reverse) to geocode.
+            kwargs: keyword arguments for the method; these replace, rather
+                than add to, :attr:`geocode_kwargs` or :attr:`reverse_kwargs`.
+            skip_errors: if a service error (timeout, quota, unavailable,
+                authentication) persists after the retries, controls whether
+                the exception is raised, or whether a warning is emitted and
+                None is returned.
+
+        Returns:
+            The results as a list (empty for no match), or None if the
+            service failed and the error was skipped. A method the service
+            does not implement counts as no match.
+        """
+        if not callable(getattr(self.geocoder, method, None)):
+            raise AttributeError(f"{self.service} has no method {method!r}")
+        try:
+            result = self.limiter(method, query, **(kwargs or {}))
+        except geopy.exc.GeocoderServiceError as exc:
+            if not skip_errors:
+                raise
+            warnings.warn(
+                f"{self.service}.{method} failed and was skipped: {exc!r}",
+                stacklevel=2,
+            )
+            return None
+        except NotImplementedError:
+            return []
+        if not result:
+            return []
+        return list(result) if isinstance(result, list) else [result]
 
 
 GeocoderLike = Union[GeopyGeocoder, Geocoder]
+CacheLike = Union[None, str, "os.PathLike[str]", Cache]
 
 
 class GeocoderPool:
@@ -277,6 +347,7 @@ class GeocoderPool:
         config: Config | None = None,
         geocoders: Iterable[GeocoderLike] | None = None,
         skip_errors: bool = True,
+        cache: CacheLike = None,
     ) -> None:
         """Initialises a pool of geocoders to run queries over in parallel.
 
@@ -290,6 +361,10 @@ class GeocoderPool:
                 used.
             skip_errors: whether a failing service is skipped with a warning
                 (default) or raises.
+            cache: a :class:`~errorgeopy.Cache`, or the path of a SQLite
+                file to keep one in (created if missing), in which every
+                provider's answers are stored so that repeated queries send
+                no requests. None (the default) caches nothing.
 
         Notes:
             The structure of the configuration file (``GeocoderPool.fromfile``)
@@ -328,6 +403,11 @@ class GeocoderPool:
                 for g in geocoders
             ]
         self._geocoders = self._dedupe(wrapped)
+        self._cache: Cache | None
+        if cache is None or isinstance(cache, Cache):
+            self._cache = cache
+        else:
+            self._cache = Cache(cache)
 
     def __str__(self) -> str:
         return "\n".join(g.name for g in self._geocoders)
@@ -371,6 +451,11 @@ class GeocoderPool:
         """
         return self._geocoders
 
+    @property
+    def cache(self) -> Cache | None:
+        """The :class:`~errorgeopy.Cache` answers are kept in, or None."""
+        return self._cache
+
     @classmethod
     def fromfile(
         cls,
@@ -396,6 +481,8 @@ class GeocoderPool:
               reverse:
                 exactly_one: true
                 language: en
+              limits:
+                min_delay_seconds: 1.0
             GoogleV3:
               api_key: ${GOOGLE_API_KEY}
 
@@ -422,35 +509,53 @@ class GeocoderPool:
         with open(path, encoding="utf-8") as cfg:
             return cls(config=caller(cfg), **kwargs)
 
-    def _pool_query(
-        self,
-        query: Any,
-        func: Callable[..., list[GeopyLocation]],
-        attr: str,
-        extra_kwargs: Mapping[str, Any],
+    # ------------------------------------------------------------------ #
+    # Queries
+    # ------------------------------------------------------------------ #
+
+    def _candidates(
+        self, g: Geocoder, method: str, query: Any, extra_kwargs: Mapping[str, Any]
     ) -> list[Candidate]:
-        """Uses ``query`` to perform ``func`` with the kwargs held in the
-        ``attr`` attribute of each geocoder, in parallel against all configured
-        geocoders, returning the flattened list of results as candidates
-        that know their provider and their rank within that provider's
-        results.
-        """
+        """One provider's answers to one query, as candidates: from the
+        cache if possible, otherwise from the service (and into the cache,
+        unless the service failed)."""
+        kwargs = {**getattr(g, f"{method}_kwargs"), **extra_kwargs}
+        key = None
+        if self._cache is not None:
+            key = Cache.key(g.service, g.config, method, kwargs, query)
+            cached = self._cache.get(key)
+            if cached is not None:
+                return self._wrap(g, cached)
+        results = g.call(method, query, kwargs, self._skip_errors)
+        if results is None:
+            return []
+        if key is not None and self._cache is not None:
+            self._cache.put(key, results)
+        return self._wrap(g, results)
+
+    @staticmethod
+    def _wrap(g: Geocoder, results: Iterable[GeopyLocation]) -> list[Candidate]:
+        return [
+            Candidate.from_location(loc, g.name, rank, g.service)
+            for rank, loc in enumerate(results)
+        ]
+
+    def _pool_query(
+        self, query: Any, method: str, extra_kwargs: Mapping[str, Any]
+    ) -> list[Candidate]:
+        """Runs ``method`` for ``query`` in parallel against all configured
+        geocoders, returning the flattened list of candidates in provider
+        order."""
         geocoders = self.geocoders
         if not geocoders:
             return []
-
-        def run(g: Geocoder) -> list[Candidate]:
-            service = type(g.geocoder).__name__
-            defaults = PROVIDER_DEFAULTS.get(service, {}).get(attr, {})
-            kwargs = {**defaults, **getattr(g, attr), **extra_kwargs}
-            results = func(g.geocoder, query, kwargs, self._skip_errors)
-            return [
-                Candidate.from_location(loc, g.name, rank, service)
-                for rank, loc in enumerate(results)
-            ]
-
         with ThreadPoolExecutor(max_workers=len(geocoders)) as pool:
-            results = list(pool.map(run, geocoders))
+            results = list(
+                pool.map(
+                    lambda g: self._candidates(g, method, query, extra_kwargs),
+                    geocoders,
+                )
+            )
         return [item for sublist in results for item in sublist]
 
     def geocode(self, query: str, **kwargs: Any) -> Geocode:
@@ -463,7 +568,7 @@ class GeocoderPool:
             **kwargs: passed to every provider's ``geocode`` method, on top
                 of any configured for that provider.
         """
-        return Geocode(self._pool_query(query, _geocode, "geocode_kwargs", kwargs))
+        return Geocode(self._pool_query(query, "geocode", kwargs), query=query)
 
     def reverse(self, query: Any, **kwargs: Any) -> ReverseGeocode:
         """Reverse geocoding: given a point location, return candidate string
@@ -477,6 +582,118 @@ class GeocoderPool:
             **kwargs: passed to every provider's ``reverse`` method, on top
                 of any configured for that provider.
         """
-        return ReverseGeocode(
-            self._pool_query(query, _reverse, "reverse_kwargs", kwargs)
-        )
+        return ReverseGeocode(self._pool_query(query, "reverse", kwargs), query=query)
+
+    def geocode_many(self, queries: Iterable[str], **kwargs: Any) -> Iterator[Geocode]:
+        """Forward geocodes many addresses, yielding one :class:`Geocode`
+        per query, in order, as each is complete.
+
+        Each provider works through the list in its own thread at its own
+        rate limit, so a slow provider (Nominatim at one request per second)
+        never holds the others back, and the whole run takes about as long
+        as the slowest provider needs. Results are yielded lazily, so a
+        large list starts producing at once and the loop may be wrapped in a
+        progress bar. Identical queries are geocoded once. Each result
+        carries its query as :attr:`Geocode.query
+        <errorgeopy.CandidateCollection.query>`.
+
+        Args:
+            queries: the addresses to find.
+            **kwargs: passed to every provider's ``geocode`` method, on top
+                of any configured for that provider.
+        """
+        return self._pool_many(queries, "geocode", kwargs, Geocode)
+
+    def reverse_many(
+        self, queries: Iterable[Any], **kwargs: Any
+    ) -> Iterator[ReverseGeocode]:
+        """Reverse geocodes many points, yielding one :class:`ReverseGeocode`
+        per query, in order, as each is complete. See :meth:`geocode_many`.
+
+        Args:
+            queries: the points to find addresses for, each as for
+                :meth:`reverse`.
+            **kwargs: passed to every provider's ``reverse`` method, on top
+                of any configured for that provider.
+        """
+        return self._pool_many(queries, "reverse", kwargs, ReverseGeocode)
+
+    def _pool_many(
+        self,
+        queries: Iterable[Any],
+        method: str,
+        extra_kwargs: Mapping[str, Any],
+        factory: Callable[..., R],
+    ) -> Iterator[R]:
+        queries = list(queries)
+        # Distinct queries, in first-seen order, and each query's index among them.
+        unique: list[Any] = []
+        index_of: list[int] = []
+        seen: dict[str, int] = {}
+        for query in queries:
+            token = json.dumps(canonical(query), sort_keys=True)
+            if token not in seen:
+                seen[token] = len(unique)
+                unique.append(query)
+            index_of.append(seen[token])
+        geocoders = self.geocoders
+        if not geocoders or not unique:
+            for query in queries:
+                yield factory(query=query)
+            return
+
+        done = threading.Event()
+        progress = threading.Condition()
+        yielded = 0  # how many distinct queries have been assembled
+        answers: queue.Queue[tuple[int, int, Any]] = queue.Queue()
+
+        def work(provider: int, g: Geocoder) -> None:
+            try:
+                for i, query in enumerate(unique):
+                    with progress:
+                        while not done.is_set() and i - yielded > _WINDOW:
+                            progress.wait()
+                    if done.is_set():
+                        return
+                    answers.put(
+                        (i, provider, self._candidates(g, method, query, extra_kwargs))
+                    )
+            except BaseException as exc:
+                answers.put((-1, provider, exc))
+
+        threads = [
+            threading.Thread(
+                target=work, args=(p, g), daemon=True, name=f"errorgeopy-{g.name}"
+            )
+            for p, g in enumerate(geocoders)
+        ]
+        for t in threads:
+            t.start()
+        try:
+            pending: dict[int, dict[int, list[Candidate]]] = {}
+            results: dict[int, R] = {}
+            next_query = 0
+            for u in index_of:
+                while u >= next_query:
+                    # Collect answers until every provider has answered next_query.
+                    while len(pending.get(next_query, {})) < len(geocoders):
+                        i, provider, payload = answers.get()
+                        if i < 0:
+                            raise payload
+                        pending.setdefault(i, {})[provider] = payload
+                    by_provider = pending.pop(next_query)
+                    candidates = [
+                        c for p in range(len(geocoders)) for c in by_provider[p]
+                    ]
+                    results[next_query] = factory(candidates, query=unique[next_query])
+                    next_query += 1
+                    with progress:
+                        yielded = next_query
+                        progress.notify_all()
+                yield results[u]
+        finally:
+            done.set()
+            with progress:
+                progress.notify_all()
+            for t in threads:
+                t.join(timeout=1.0)

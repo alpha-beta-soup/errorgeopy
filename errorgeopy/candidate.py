@@ -173,14 +173,24 @@ class CandidateCollection:
     :class:`~errorgeopy.Geocode` and :class:`~errorgeopy.ReverseGeocode`.
     """
 
-    def __init__(self, candidates: CandidatesLike = None) -> None:
+    def __init__(self, candidates: CandidatesLike = None, query: Any = None) -> None:
         self._candidates: list[Candidate] = coerce_candidates(candidates)
+        self._query = query
 
     def __str__(self) -> str:
         return "\n".join(self.addresses)
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({self._candidates!r})"
+        query = "" if self._query is None else f", query={self._query!r}"
+        return f"{type(self).__name__}({self._candidates!r}{query})"
+
+    @property
+    def query(self) -> Any:
+        """What was asked: the address string (forward) or point (reverse)
+        the candidates answer, as set by :class:`~errorgeopy.GeocoderPool`,
+        or None for a collection built by hand. Views such as
+        :meth:`by_provider` keep it."""
+        return self._query
 
     def __len__(self) -> int:
         return len(self._candidates)
@@ -200,8 +210,9 @@ class CandidateCollection:
         return self._candidates == other._candidates
 
     def _new(self: C, candidates: Iterable[Candidate]) -> C:
-        """A collection of the same type holding ``candidates``."""
-        return type(self)(candidates)
+        """A collection of the same type holding ``candidates``, for the
+        same query."""
+        return type(self)(candidates, query=self._query)
 
     # ------------------------------------------------------------------ #
     # Members
@@ -268,8 +279,12 @@ class CandidateCollection:
 
     def features(self) -> list[dict[str, Any]]:
         """The candidates as GeoJSON Feature dictionaries, with ``provider``,
-        ``rank``, ``address`` and ``precision`` properties."""
-        return [c.feature() for c in self._candidates]
+        ``rank``, ``address`` and ``precision`` properties, plus ``query``
+        (as a string) when the collection has one."""
+        return [c.feature(**self._query_property()) for c in self._candidates]
+
+    def _query_property(self) -> dict[str, str]:
+        return {} if self._query is None else {"query": str(self._query)}
 
     @property
     def __geo_interface__(self) -> dict[str, Any]:

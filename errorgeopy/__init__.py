@@ -8,6 +8,7 @@
 
 __version__ = "2.0.0"
 
+from errorgeopy.cache import Cache  # noqa: E402
 from errorgeopy.candidate import Candidate, CandidateCollection  # noqa: E402
 from errorgeopy.geocode import (  # noqa: E402
     Cluster,
@@ -31,6 +32,7 @@ from errorgeopy.reverse import ReverseGeocode  # noqa: E402
 
 __all__ = [
     "__version__",
+    "Cache",
     "Candidate",
     "CandidateCollection",
     "Cluster",
