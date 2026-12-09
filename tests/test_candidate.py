@@ -35,6 +35,8 @@ def test_candidate_is_frozen_and_validated():
         Candidate(loc, None)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         Candidate(loc, "X", -1)
+    with pytest.raises(TypeError):
+        Candidate(loc, "X", 0, "street")  # type: ignore[arg-type]
 
 
 def test_candidate_equality_and_hash():
@@ -52,7 +54,12 @@ def test_candidate_geojson():
     assert feature["type"] == "Feature"
     assert feature["geometry"]["type"] == "Point"
     assert feature["geometry"]["coordinates"] == (174.0, -41.0, 0.0)
-    assert feature["properties"] == {"provider": "X", "rank": 1, "address": "a"}
+    assert feature["properties"] == {
+        "provider": "X",
+        "rank": 1,
+        "address": "a",
+        "precision": "unknown",
+    }
     assert c.feature(cluster=3)["properties"]["cluster"] == 3
     json.dumps(feature)
 

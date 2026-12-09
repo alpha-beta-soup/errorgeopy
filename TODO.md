@@ -5,10 +5,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-- [ ] **Match precision.** Normalise provider-specific match quality (ArcGIS
-      score, Google location_type, Nominatim class/type/importance, Photon
-      osm_key) to a small ordinal scale (rooftop / street / locality / region),
-      so suburb-level matches can be dropped before measuring disagreement.
 - [ ] **Agreement score.** A dimensionless 0-1 summary alongside `mbc_radius`:
       for example the share of providers within a chosen distance of the medoid.
 
@@ -20,6 +16,14 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [ ] **Export helpers.** `to_geodataframe()` behind an optional geopandas
       extra; an optional map helper (folium or lonboard) for eyeballing a result.
       (`to_geojson()` exists.)
+- [ ] **Match confidence.** Separate from precision: a 0-1 score for the
+      providers that report a true match confidence (ArcGIS score, OpenCage
+      confidence, Pelias confidence, HERE queryScore). Nominatim's importance
+      is prominence, not confidence, and should stay out.
+- [ ] **Precision mappings against live services.** Pelias, Geocode.earth,
+      OpenCage, HERE, MapBox and Geocodio are mapped from documentation only;
+      record real responses when keys are available and add them to
+      tests/test_precision.py.
 - [ ] **Named provider instances.** The pool dedupes providers by geopy class
       name, so two Nominatim instances (say, a public and a self-hosted server)
       cannot coexist, and provenance cannot tell them apart. Allow a
@@ -54,3 +58,5 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [x] Provenance: `Candidate(location, provider, rank)`; `Location` renamed
       `Geocode`, `Address` renamed `ReverseGeocode`; `providers`,
       `by_provider()`, `first_choices()`, `Cluster.providers`; GeoJSON export.
+- [x] Match precision: `Precision` scale, `Candidate.precision`, `at_least()`,
+      `Cluster.precision`, `register_precision()`; ArcGIS asked for `Addr_type`.

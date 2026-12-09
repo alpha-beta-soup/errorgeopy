@@ -29,6 +29,17 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     members (the member nearest it is Cluster.medoid). GeocodeClusters.location
     is GeocodeClusters.geocode. ReverseGeocode.dedupe() returns a
     ReverseGeocode, and extract() returns (Candidate, score) pairs.
+  - Match precision. Candidate.precision normalises each provider's claim
+    about how precisely it located the query (ArcGIS Addr_type, Google
+    location_type, Nominatim place_rank, Photon type, and others) to the
+    ordered Precision scale: POINT, INTERPOLATED, STREET, LOCALITY, REGION,
+    UNKNOWN. Collections gain precisions and at_least(precision); Cluster
+    gains precision (its best member); precision appears in GeoJSON
+    properties. Mappings for Nominatim, Photon, ArcGIS and GoogleV3 are
+    tested against recorded responses; Pelias, Geocode.earth, OpenCage, HERE,
+    MapBox and Geocodio follow their documentation. register_precision()
+    adds mappings for other services. The pool asks ArcGIS for Addr_type
+    (out_fields) unless the configuration sets out_fields itself.
   - GeoJSON. __geo_interface__ on Candidate (a Feature with provider, rank
     and address properties), on Geocode and ReverseGeocode (a
     FeatureCollection) and on GeocodeClusters (a FeatureCollection with a

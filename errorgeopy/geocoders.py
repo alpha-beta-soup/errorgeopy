@@ -12,10 +12,14 @@ individual `Geocoder` objects, handling failures and geocoding in parallel for
 the sake of efficiency. Both forward and backward ("reverse") geocoding are
 supported, but note that not all geocoding services exposed via `errorgeopy`
 support both methods. Every result is wrapped as a `Candidate` carrying the
-name of the geocoder that produced it.
+name of the geocoder that produced it and the precision it claims.
 
 Configuration values may refer to environment variables as ``${NAME}`` or
 ``${NAME:-default}``, so that API keys can be kept out of configuration files.
+
+A few providers need to be asked for the fields that reveal match precision;
+``PROVIDER_DEFAULTS`` holds those keyword arguments, which the pool applies
+unless the configuration overrides them.
 
 .. moduleauthor Richard Law <richard.m.law@gmail.com>
 """
@@ -43,6 +47,15 @@ from errorgeopy.geocode import Geocode
 from errorgeopy.reverse import ReverseGeocode
 
 USER_AGENT = f"errorgeopy/{__version__}"
+
+PROVIDER_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
+    "ArcGIS": {"geocode_kwargs": {"out_fields": ["Addr_type", "Type"]}},
+}
+"""Keyword arguments applied to ``geocode`` and ``reverse`` calls of
+particular geopy geocoder classes when neither the configuration nor the call
+sets them. ArcGIS only reports its ``Addr_type`` (the basis of
+:class:`~errorgeopy.Precision` for that provider) when ``out_fields`` asks
+for it."""
 
 Config = Mapping[str, Any]
 ConfigParser = Callable[[IO[str]], Any]
@@ -427,9 +440,14 @@ class GeocoderPool:
             return []
 
         def run(g: Geocoder) -> list[Candidate]:
-            kwargs = {**getattr(g, attr), **extra_kwargs}
+            service = type(g.geocoder).__name__
+            defaults = PROVIDER_DEFAULTS.get(service, {}).get(attr, {})
+            kwargs = {**defaults, **getattr(g, attr), **extra_kwargs}
             results = func(g.geocoder, query, kwargs, self._skip_errors)
-            return [Candidate(loc, g.name, rank) for rank, loc in enumerate(results)]
+            return [
+                Candidate.from_location(loc, g.name, rank, service)
+                for rank, loc in enumerate(results)
+            ]
 
         with ThreadPoolExecutor(max_workers=len(geocoders)) as pool:
             results = list(pool.map(run, geocoders))

@@ -32,6 +32,7 @@ from shapely.geometry.base import BaseGeometry
 from errorgeopy import _clustering, _utils
 from errorgeopy._utils import CoordinateTransform
 from errorgeopy.candidate import Candidate, CandidateCollection, CandidatesLike
+from errorgeopy.precision import Precision
 
 ClusterMethodName = Literal["dbscan", "hierarchical"]
 ClusterFunction = Callable[[NDArray[np.float64]], NDArray[np.int64]]
@@ -261,6 +262,11 @@ class Cluster:
         return self.members.providers
 
     @property
+    def precision(self) -> Precision:
+        """The best :class:`~errorgeopy.Precision` among the members."""
+        return max(self.members.precisions)
+
+    @property
     def centroid(self) -> Point:
         """The geometric centre of the members, in WGS84."""
         centroid = self.members.centroid
@@ -383,8 +389,8 @@ class GeocodeClusters:
 
     def features(self) -> list[dict[str, Any]]:
         """The candidates as GeoJSON Feature dictionaries, with ``provider``,
-        ``rank``, ``address`` and ``cluster`` (the label, ``-1`` for noise)
-        properties."""
+        ``rank``, ``address``, ``precision`` and ``cluster`` (the label,
+        ``-1`` for noise) properties."""
         return [
             c.feature(cluster=int(label))
             for c, label in zip(self._geocode, self.labels)

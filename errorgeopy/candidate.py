@@ -23,6 +23,7 @@ from geopy.point import Point as GeopyPoint
 from shapely.geometry import Point
 
 from errorgeopy import _utils
+from errorgeopy.precision import Precision, precision_of
 
 
 @dataclass(frozen=True)
@@ -38,11 +39,16 @@ class Candidate:
             results, counting from 0. Only ever greater than 0 when a
             provider was asked for more than one result
             (``exactly_one=False``).
+        precision: how precisely the provider claims to have located the
+            query, normalised to the :class:`~errorgeopy.Precision` scale.
+            :class:`~errorgeopy.GeocoderPool` fills this in from the raw
+            response; see :meth:`from_location` to do the same by hand.
     """
 
     location: GeopyLocation
     provider: str
     rank: int = 0
+    precision: Precision = Precision.UNKNOWN
 
     def __post_init__(self) -> None:
         if not isinstance(self.location, GeopyLocation):
@@ -54,6 +60,23 @@ class Candidate:
             raise TypeError("Candidate.provider must be a non-empty string")
         if not isinstance(self.rank, int) or self.rank < 0:
             raise TypeError("Candidate.rank must be a non-negative integer")
+        if not isinstance(self.precision, Precision):
+            raise TypeError("Candidate.precision must be a Precision")
+
+    @classmethod
+    def from_location(
+        cls,
+        location: GeopyLocation,
+        provider: str,
+        rank: int = 0,
+        service: str | None = None,
+    ) -> Candidate:
+        """A candidate whose precision is read from the location's raw
+        response by the mapping registered for ``service``, the name of the
+        geopy geocoder class that produced it (defaults to ``provider``).
+        """
+        precision = precision_of(service or provider, location.raw)
+        return cls(location, provider, rank, precision)
 
     def __str__(self) -> str:
         return self.address
@@ -66,6 +89,7 @@ class Candidate:
                 None if point is None else tuple(point),
                 self.provider,
                 self.rank,
+                self.precision,
             )
         )
 
@@ -96,8 +120,14 @@ class Candidate:
     @property
     def properties(self) -> dict[str, Any]:
         """The non-spatial attributes of the candidate, as used in GeoJSON
-        output: ``provider``, ``rank`` and ``address``."""
-        return {"provider": self.provider, "rank": self.rank, "address": self.address}
+        output: ``provider``, ``rank``, ``address`` and ``precision`` (as a
+        lower-case name, for example ``"street"``)."""
+        return {
+            "provider": self.provider,
+            "rank": self.rank,
+            "address": self.address,
+            "precision": str(self.precision),
+        }
 
     def feature(self, **extra: Any) -> dict[str, Any]:
         """The candidate as a GeoJSON Feature (a dictionary), with
@@ -217,13 +247,28 @@ class CandidateCollection:
         measuring disagreement when some providers return several results."""
         return self._new(c for c in self._candidates if c.rank == 0)
 
+    @property
+    def precisions(self) -> list[Precision]:
+        """The :class:`~errorgeopy.Precision` of each candidate."""
+        return [c.precision for c in self._candidates]
+
+    def at_least(self: C, precision: Precision) -> C:
+        """The candidates located at least as precisely as ``precision``, as
+        a collection of the same type. Candidates of unknown precision are
+        excluded unless ``precision`` is :attr:`Precision.UNKNOWN`. For
+        example, to measure disagreement without suburb-level matches::
+
+            result.at_least(Precision.STREET).mbc_radius
+        """
+        return self._new(c for c in self._candidates if c.precision >= precision)
+
     # ------------------------------------------------------------------ #
     # GeoJSON
     # ------------------------------------------------------------------ #
 
     def features(self) -> list[dict[str, Any]]:
         """The candidates as GeoJSON Feature dictionaries, with ``provider``,
-        ``rank`` and ``address`` properties."""
+        ``rank``, ``address`` and ``precision`` properties."""
         return [c.feature() for c in self._candidates]
 
     @property

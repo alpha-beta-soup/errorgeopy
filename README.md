@@ -14,9 +14,10 @@ uncertain, spatial result rather than a single point.
    dictionary, or geopy instances), or use the free, no-sign-up defaults.
 2. Forward geocode an address with `GeocoderPool.geocode`.
 3. Receive a `Geocode`: every provider's answer as a `Candidate` that knows
-   which provider gave it, the multipoint of those answers, its convex and
-   concave hulls, its minimum bounding circle and that circle's radius in
-   metres, its centroid and medoid, and clusters of agreeing providers.
+   which provider gave it and how precisely that provider claims to have
+   located it, the multipoint of those answers, its convex and concave hulls,
+   its minimum bounding circle and that circle's radius in metres, its
+   centroid and medoid, and clusters of agreeing providers.
 
 Reverse geocoding is also supported, returning a `ReverseGeocode`: the set of
 candidate addresses, with fuzzy de-duplication, extraction of the candidates

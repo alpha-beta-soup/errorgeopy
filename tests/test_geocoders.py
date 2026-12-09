@@ -18,11 +18,12 @@ from errorgeopy import (
     Geocode,
     Geocoder,
     GeocoderPool,
+    Precision,
     ReverseGeocode,
     default_geocoders,
     expand_env,
 )
-from errorgeopy.geocoders import _action
+from errorgeopy.geocoders import PROVIDER_DEFAULTS, _action
 
 from .conftest import make_location, some
 
@@ -316,6 +317,50 @@ def test_geocode_results_carry_provenance(high_street):
     assert len(result.first_choices()) == 2
 
 
+def test_geocode_results_carry_precision():
+    """Precision is read by the geopy class name of the instance, not the
+    provider name the user chose."""
+    street = make_location("High Street", -41.2, 174.9, {"place_rank": 26})
+    house = make_location("10 High Street", -41.2, 174.9, {"place_rank": 30})
+    FakeNominatim = type("Nominatim", (FakeGeocoder,), {})
+    pool = GeocoderPool(
+        geocoders=[
+            Geocoder(
+                "osm",
+                {"geocode": {"exactly_one": False}},
+                FakeNominatim([street, house]),
+            ),
+            Geocoder("other", instance=FakeGeocoder([house])),
+        ]
+    )
+    result = pool.geocode("q")
+    assert [(c.provider, c.precision) for c in result] == [
+        ("osm", Precision.STREET),
+        ("osm", Precision.POINT),
+        ("other", Precision.UNKNOWN),
+    ]
+    assert result.at_least(Precision.POINT).providers == ["osm"]
+
+
+def test_arcgis_is_asked_for_addr_type():
+    FakeArcGIS = type("ArcGIS", (FakeGeocoder,), {})
+    fake = FakeArcGIS([make_location("a", 0, 0)])
+    GeocoderPool(geocoders=[fake]).geocode("q")
+    assert fake.calls[-1][2] == PROVIDER_DEFAULTS["ArcGIS"]["geocode_kwargs"]
+    assert fake.calls[-1][2] == {"out_fields": ["Addr_type", "Type"]}
+    # configuration and per-call arguments win over the defaults
+    pool = GeocoderPool(
+        geocoders=[Geocoder("ArcGIS", {"geocode": {"out_fields": "*"}}, fake)]
+    )
+    pool.geocode("q")
+    assert fake.calls[-1][2] == {"out_fields": "*"}
+    pool.geocode("q", out_fields=["Score"])
+    assert fake.calls[-1][2] == {"out_fields": ["Score"]}
+    # and reverse geocoding gets no such default
+    GeocoderPool(geocoders=[fake]).reverse((0, 0))
+    assert fake.calls[-1][2] == {}
+
+
 def test_geocode_exactly_one_default(high_street):
     pool = GeocoderPool(geocoders=[FakeGeocoder([c.location for c in high_street])])
     result = pool.geocode("q")
@@ -396,6 +441,10 @@ def test_live_geocode_default_pool():
     assert result.clusters is not None
     assert set(result.providers) <= {"Nominatim", "ArcGIS", "Photon"}
     assert len(result.providers) >= 2
+    assert all(c.precision != Precision.UNKNOWN for c in result), (
+        "every default provider's precision can be read"
+    )
+    assert len(result.at_least(Precision.STREET)) >= 1
 
 
 @pytest.mark.network
@@ -417,6 +466,7 @@ def test_live_reverse_from_configfile(configfile):
     result = pool.reverse((-41.2296258, 174.8828724))  # 10 Aurora Street, Petone
     assert isinstance(result, ReverseGeocode)
     assert len(result) >= 1
+    assert all(c.precision != Precision.UNKNOWN for c in result)
     assert isinstance(result.longest_common_substring(), str)
     assert len(result.dedupe()) <= len(result)
     best = result.extract("Aurora Street, Petone")

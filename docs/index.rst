@@ -13,13 +13,14 @@ Quick start
 
 .. code-block:: python
 
-   from errorgeopy import GeocoderPool
+   from errorgeopy import GeocoderPool, Precision
 
    pool = GeocoderPool()  # free, no-sign-up providers
    result = pool.geocode("High Street, Lower Hutt, New Zealand")
 
    result.multipoint       # every provider's answer, WGS84
    result.mbc_radius       # how far apart they are, in metres
+   result.at_least(Precision.STREET).mbc_radius  # ... ignoring vague answers
    result.convex_hull      # polygon of disagreement
    for cluster in result.clusters:
        print(cluster.label, cluster.providers, cluster.medoid)

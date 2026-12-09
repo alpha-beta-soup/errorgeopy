@@ -22,6 +22,11 @@ from errorgeopy.geocoders import (  # noqa: E402
     default_geocoders,
     expand_env,
 )
+from errorgeopy.precision import (  # noqa: E402
+    Precision,
+    precision_of,
+    register_precision,
+)
 from errorgeopy.reverse import ReverseGeocode  # noqa: E402
 
 __all__ = [
@@ -35,7 +40,10 @@ __all__ = [
     "GeocodeClusters",
     "Geocoder",
     "GeocoderPool",
+    "Precision",
     "ReverseGeocode",
     "default_geocoders",
     "expand_env",
+    "precision_of",
+    "register_precision",
 ]
