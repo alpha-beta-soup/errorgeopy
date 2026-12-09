@@ -1,12 +1,16 @@
 """A :class:`Candidate` is one answer from one geocoding provider: a
 ``geopy.location.Location`` together with the name of the provider that
-produced it and its rank in that provider's own list of results. Every
-result that errorgeopy returns is a collection of candidates, so the question
-"which providers agree?" can always be answered.
+produced it, its rank in that provider's own list of results, the precision
+it claims and the components of its address. Every result that errorgeopy
+returns is a collection of candidates, so the question "which providers
+agree?" can always be answered.
 
 :class:`CandidateCollection` is the common base of :class:`~errorgeopy.Geocode`
 (forward geocoding results) and :class:`~errorgeopy.ReverseGeocode` (reverse
-geocoding results).
+geocoding results). It holds the geometry of the answers: hulls, bounding
+circle, centroid and medoid, the agreement score and clustering, all
+computed in a local azimuthal equidistant projection in metres and returned
+in WGS84 longitude/latitude.
 
 .. moduleauthor Richard Law <richard.m.law@gmail.com>
 """
@@ -15,15 +19,29 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
-from typing import Any, TypeVar, Union
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, TypeVar, Union
 
+import numpy as np
+import shapely
 from geopy.location import Location as GeopyLocation
 from geopy.point import Point as GeopyPoint
-from shapely.geometry import Point
+from numpy.typing import NDArray
+from shapely.geometry import MultiPoint, Point, Polygon
+from shapely.geometry.base import BaseGeometry
 
 from errorgeopy import _utils
+from errorgeopy._utils import CoordinateTransform
+from errorgeopy.components import (
+    COMPONENTS,
+    Components,
+    components_of,
+    empty_components,
+)
 from errorgeopy.precision import Precision, precision_of
+
+if TYPE_CHECKING:
+    from errorgeopy.geocode import ClusterMethod, GeocodeClusters
 
 
 @dataclass(frozen=True)
@@ -43,12 +61,17 @@ class Candidate:
             query, normalised to the :class:`~errorgeopy.Precision` scale.
             :class:`~errorgeopy.GeocoderPool` fills this in from the raw
             response; see :meth:`from_location` to do the same by hand.
+        components: the parts of the address as the provider reports them,
+            a dictionary with every key of
+            :data:`~errorgeopy.COMPONENTS` and None where the provider gave
+            nothing. Filled in from the raw response like ``precision``.
     """
 
     location: GeopyLocation
     provider: str
     rank: int = 0
     precision: Precision = Precision.UNKNOWN
+    components: Components = field(default_factory=empty_components)
 
     def __post_init__(self) -> None:
         if not isinstance(self.location, GeopyLocation):
@@ -62,6 +85,13 @@ class Candidate:
             raise TypeError("Candidate.rank must be a non-negative integer")
         if not isinstance(self.precision, Precision):
             raise TypeError("Candidate.precision must be a Precision")
+        if not isinstance(self.components, dict):
+            raise TypeError("Candidate.components must be a dict")
+        unknown = set(self.components) - set(COMPONENTS)
+        if unknown:
+            raise TypeError(f"unknown address components: {sorted(unknown)}")
+        for key in COMPONENTS:
+            self.components.setdefault(key, None)
 
     @classmethod
     def from_location(
@@ -71,12 +101,14 @@ class Candidate:
         rank: int = 0,
         service: str | None = None,
     ) -> Candidate:
-        """A candidate whose precision is read from the location's raw
-        response by the mapping registered for ``service``, the name of the
-        geopy geocoder class that produced it (defaults to ``provider``).
+        """A candidate whose precision and address components are read
+        from the location's raw response by the mappings registered for
+        ``service``, the name of the geopy geocoder class that produced it
+        (defaults to ``provider``).
         """
         precision = precision_of(service or provider, location.raw)
-        return cls(location, provider, rank, precision)
+        components = components_of(service or provider, location.raw)
+        return cls(location, provider, rank, precision, components)
 
     def __str__(self) -> str:
         return self.address
@@ -176,6 +208,7 @@ class CandidateCollection:
     def __init__(self, candidates: CandidatesLike = None, query: Any = None) -> None:
         self._candidates: list[Candidate] = coerce_candidates(candidates)
         self._query = query
+        self._cache: dict[str, Any] = {}
 
     def __str__(self) -> str:
         return "\n".join(self.addresses)
@@ -295,3 +328,265 @@ class CandidateCollection:
         """The candidates as a GeoJSON FeatureCollection string. Keyword
         arguments go to ``json.dumps`` (for example ``indent=2``)."""
         return json.dumps(self.__geo_interface__, **kwargs)
+
+    # ------------------------------------------------------------------ #
+    # Projection
+    # ------------------------------------------------------------------ #
+
+    def _projection(self) -> tuple[CoordinateTransform, CoordinateTransform]:
+        """``(forward, inverse)`` functions between WGS84 and a local
+        azimuthal equidistant projection centred on the candidates.
+        """
+        if "projection" not in self._cache:
+            lons = [p.longitude for p in self.points]
+            lats = [p.latitude for p in self.points]
+            crs = _utils.local_crs(sum(lons) / len(lons), sum(lats) / len(lats))
+            self._cache["projection"] = _utils.projection_functions(crs)
+        forward, inverse = self._cache["projection"]
+        return forward, inverse
+
+    def _to_local(self, geom: _utils.Geometry) -> _utils.Geometry:
+        return _utils.project(geom, self._projection()[0])
+
+    def _to_wgs84(self, geom: _utils.Geometry) -> _utils.Geometry:
+        return _utils.project(geom, self._projection()[1])
+
+    def _shapely_points(self) -> list[Point]:
+        """Candidate points as 3D ``shapely.geometry.Point`` objects in
+        WGS84 (x=longitude, y=latitude, z=altitude).
+        """
+        return [c.geometry for c in self._candidates]
+
+    def _projected_points(self) -> list[Point]:
+        """Candidate points as 2D ``shapely.geometry.Point`` objects in the
+        local projection, in metres.
+        """
+        if "projected" not in self._cache:
+            self._cache["projected"] = [
+                self._to_local(Point(p.longitude, p.latitude)) for p in self.points
+            ]
+        projected: list[Point] = self._cache["projected"]
+        return projected
+
+    def _projected_xy(self) -> NDArray[np.float64]:
+        """Candidate points as an ``(n, 2)`` array in the local projection,
+        in metres.
+        """
+        return _utils.xy_array(self._projected_points())
+
+    # ------------------------------------------------------------------ #
+    # Geometry
+    # ------------------------------------------------------------------ #
+
+    @property
+    def multipoint(self) -> MultiPoint | None:
+        """A ``shapely.geometry.MultiPoint`` of the candidates, in WGS84, or
+        None if there are no candidates.
+        """
+        if not self._candidates:
+            return None
+        return MultiPoint(self._shapely_points())
+
+    @property
+    def centroid(self) -> Point | None:
+        """A ``shapely.geometry.Point`` at the geometric centre of all
+        candidates, computed in metres and returned in WGS84, or None if
+        there are no candidates.
+        """
+        if not self._candidates:
+            return None
+        return self._to_wgs84(MultiPoint(self._projected_points()).centroid)
+
+    @property
+    def medoid(self) -> Candidate | None:
+        """The candidate nearest to the geometric centre of all of the
+        candidates (the first such, on ties), or None if there are no
+        candidates. Unlike :attr:`centroid` this is an actual answer from an
+        actual provider.
+        """
+        if not self._candidates:
+            return None
+        projected = self._projected_points()
+        index = _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
+        return self._candidates[index]
+
+    @property
+    def medoid_distances(self) -> list[float]:
+        """The distance in metres from each candidate to the :attr:`medoid`,
+        in candidate order (so the medoid's own entry is 0). Empty if there
+        are no candidates.
+        """
+        if not self._candidates:
+            return []
+        projected = self._projected_points()
+        centre = projected[
+            _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
+        ]
+        return [float(centre.distance(p)) for p in projected]
+
+    def agreement(self, distance: float = 1000.0) -> float | None:
+        """How much the candidates agree, as the share of them that lie
+        within ``distance`` metres of the :attr:`medoid`: 1 when every answer
+        is within that distance of the most central one, down to ``1 / n``
+        when none of the others is. A dimensionless companion to
+        :attr:`mbc_radius`. Needs at least two candidates, or else None.
+
+        When some providers return several results, measure agreement among
+        their first choices so that each provider counts once::
+
+            result.first_choices().agreement(500)
+
+        Args:
+            distance: the radius in metres within which two answers are
+                taken to agree. Defaults to 1000, as for :meth:`clusters`.
+        """
+        if len(self) < 2:
+            return None
+        if distance < 0:
+            raise ValueError("distance must be non-negative")
+        distances = self.medoid_distances
+        return sum(d <= distance for d in distances) / len(distances)
+
+    @property
+    def mbc(self) -> Polygon | None:
+        """The minimum bounding circle of the candidates as a
+        ``shapely.geometry.Polygon`` in WGS84. Needs at least two candidates,
+        or else this property is None. If all candidates coincide the result
+        is an empty polygon (see :attr:`mbc_radius`, which is then 0).
+        """
+        if len(self) < 2:
+            return None
+        circle = shapely.minimum_bounding_circle(MultiPoint(self._projected_points()))
+        return self._to_wgs84(Polygon(circle))
+
+    @property
+    def mbc_radius(self) -> float | None:
+        """The radius in metres of the minimum bounding circle of the
+        candidates: a single-number summary of how far apart the geocoders'
+        answers are. Needs at least two candidates, or else None.
+        """
+        if len(self) < 2:
+            return None
+        return float(
+            shapely.minimum_bounding_radius(MultiPoint(self._projected_points()))
+        )
+
+    def concave_hull(
+        self, ratio: float = 0.3, allow_holes: bool = False
+    ) -> BaseGeometry | None:
+        """A concave hull of the candidates as a ``shapely.geometry.Polygon``
+        in WGS84, computed with ``shapely.concave_hull`` in the local
+        projection. Needs at least four candidates, or else returns None. If
+        the candidates are collinear the result degenerates to a
+        ``LineString``.
+
+        Args:
+            ratio: between 0 and 1. Higher values are closer to the convex
+                hull; 1 is the convex hull. Defaults to 0.3.
+            allow_holes: whether the hull may contain holes.
+        """
+        if len(self) < 4:
+            return None
+        hull = shapely.concave_hull(
+            MultiPoint(self._projected_points()), ratio=ratio, allow_holes=allow_holes
+        )
+        return self._to_wgs84(hull)
+
+    @property
+    def convex_hull(self) -> BaseGeometry | None:
+        """A convex hull of the candidates as a ``shapely.geometry.Polygon``
+        in WGS84. Needs at least three candidates, or else this property is
+        None. If the candidates are collinear the result degenerates to a
+        ``LineString``, and if they coincide, to a ``Point``.
+        """
+        if len(self) < 3:
+            return None
+        return self._to_wgs84(MultiPoint(self._projected_points()).convex_hull)
+
+    # ------------------------------------------------------------------ #
+    # Clustering
+    # ------------------------------------------------------------------ #
+
+    def clusters(
+        self: C, method: ClusterMethod = "dbscan", **kwargs: Any
+    ) -> GeocodeClusters[C]:
+        """Clusters identified in the candidates, as a
+        :class:`~errorgeopy.GeocodeClusters` object whose clusters' members
+        are collections of this type. With no arguments: DBSCAN with a 1 km
+        neighbourhood.
+
+        Args:
+            method: ``"dbscan"`` (default), ``"hierarchical"``, or a function
+                taking an ``(n, 2)`` array of coordinates in metres and
+                returning ``(n,)`` integer labels, ``-1`` for noise.
+            **kwargs: passed to the clustering function. Distances are in
+                metres. For ``"dbscan"``: ``epsilon`` (default 1000) and
+                ``min_samples`` (default 1). For ``"hierarchical"``:
+                ``linkage`` (default ``"complete"``) and either ``distance``
+                (default 1000) or ``n_clusters``.
+        """
+        from errorgeopy.geocode import GeocodeClusters
+
+        return GeocodeClusters(self, method=method, **kwargs)
+
+    # ------------------------------------------------------------------ #
+    # Address components
+    # ------------------------------------------------------------------ #
+
+    @property
+    def components(self) -> dict[str, list[str | None]]:
+        """Each address component across the candidates: a dictionary keyed
+        by :data:`~errorgeopy.COMPONENTS`, each value a list in candidate
+        order with None where a provider gave nothing."""
+        return {
+            key: [c.components[key] for c in self._candidates] for key in COMPONENTS
+        }
+
+    def component_agreement(self) -> dict[str, float | None]:
+        """How much the candidates agree on each part of the address: for
+        each component, the share of candidates whose value matches the most
+        common one (compared as normalised tokens, so ``2A`` and ``2a``
+        agree), counting a missing value as disagreement. None for a
+        component no candidate reports, and for everything when there are
+        fewer than two candidates.
+
+            >>> result.component_agreement()  # doctest: +SKIP
+            {'house_number': 1.0, 'street': 1.0, 'locality': 0.67, ...}
+        """
+        n = len(self._candidates)
+        result: dict[str, float | None] = dict.fromkeys(COMPONENTS)
+        if n < 2:
+            return result
+        for key, values in self.components.items():
+            counts: dict[str, int] = {}
+            for value in values:
+                if value is not None:
+                    norm = " ".join(_utils.tokens(value))
+                    counts[norm] = counts.get(norm, 0) + 1
+            if counts:
+                result[key] = max(counts.values()) / n
+        return result
+
+    @property
+    def agreed_components(self) -> dict[str, str]:
+        """The parts of the address that every candidate reports with the
+        same value (compared as normalised tokens), with the value as the
+        first candidate wrote it: what the providers agree the place is.
+        Unlike a comparison of whole address strings, a shared word in
+        different parts (every answer on some "Road") never counts. Empty
+        if there are fewer than two candidates.
+
+            >>> result.agreed_components  # doctest: +SKIP
+            {'city': 'Lower Hutt', 'region': 'Wellington', 'postcode': '5010'}
+        """
+        if len(self._candidates) < 2:
+            return {}
+        agreed: dict[str, str] = {}
+        for key, values in self.components.items():
+            first = values[0]
+            if first is None:
+                continue
+            norms = {None if v is None else " ".join(_utils.tokens(v)) for v in values}
+            if len(norms) == 1:
+                agreed[key] = first
+        return agreed

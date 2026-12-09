@@ -10,6 +10,11 @@ __version__ = "2.0.0"
 
 from errorgeopy.cache import Cache  # noqa: E402
 from errorgeopy.candidate import Candidate, CandidateCollection  # noqa: E402
+from errorgeopy.components import (  # noqa: E402
+    COMPONENTS,
+    components_of,
+    register_components,
+)
 from errorgeopy.geocode import (  # noqa: E402
     Cluster,
     ClusterMethod,
@@ -17,6 +22,7 @@ from errorgeopy.geocode import (  # noqa: E402
     GeocodeClusters,
 )
 from errorgeopy.geocoders import (  # noqa: E402
+    CACHE_POLICIES,
     ConfigError,
     Geocoder,
     GeocoderPool,
@@ -34,7 +40,10 @@ __all__ = [
     "__version__",
     "Cache",
     "Candidate",
+    "components_of",
     "CandidateCollection",
+    "CACHE_POLICIES",
+    "COMPONENTS",
     "Cluster",
     "ClusterMethod",
     "ConfigError",
@@ -47,5 +56,6 @@ __all__ = [
     "default_geocoders",
     "expand_env",
     "precision_of",
+    "register_components",
     "register_precision",
 ]

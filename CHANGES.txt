@@ -1,4 +1,35 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - Cache policies. A `cache` setting per provider (full, point or off,
+    with an optional max_age) says what the Cache may keep of its
+    answers, defaulting from the providers' terms: ArcGIS off, GoogleV3
+    coordinates only for 30 days, everything else full. The policy is
+    part of the cache key.
+  - Address components. Candidate.components holds the house number, street,
+    locality, city, region, postcode and country as the provider reported
+    them, read from the raw response by a per-service mapping like
+    precision (register_components() adds one). Collections expose
+    components (per component, per candidate) and component_agreement()
+    (the share agreeing on each part) and agreed_components (the parts
+    every candidate agrees on, with their values). Nominatim is asked for
+    addressdetails and ArcGIS for the address fields by default.
+  - The geometry of Geocode (multipoint, centroid, medoid,
+    medoid_distances, mbc, mbc_radius, convex_hull, concave_hull(),
+    agreement(), clusters()) moves to CandidateCollection, so
+    ReverseGeocode has it too, over the points of the matched features.
+    Cluster and GeocodeClusters are generic in the collection type.
+  - ReverseGeocode gains consensus (the address most like all the
+    others), similarities, similarity() (mean pairwise token_set_ratio),
+    displacements (metres from the query point to each answer) and
+    nearest.
+  - ReverseGeocode.longest_common_substring() is replaced by
+    common_tokens(): the words every address contains after lower-casing,
+    folding diacritics and dropping punctuation, so providers' formatting
+    differences no longer cut the common part short.
+  - Named provider instances: a configuration block with a `geocoder`
+    field names the geopy class, and the block's key becomes the
+    provider's name in results; Geocoder.from_instance(name=...). Two
+    instances of one service (public and self-hosted Nominatim, several
+    Pelias servers) can share a pool. Cache keys use the provider name.
   Requires Python >= 3.9, geopy >= 2.4, Shapely >= 2.0, pyproj >= 3.4,
   scipy >= 1.10, rapidfuzz >= 3.0 (replaces fuzzywuzzy and
   python-Levenshtein). scikit-learn is no longer a dependency.

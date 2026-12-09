@@ -98,7 +98,7 @@ def test_geocoder_from_name_and_config():
     assert g.name == "Nominatim"
     assert g.service == "Nominatim"
     assert g.config == {"user_agent": "test"}
-    assert g.geocode_kwargs == {"country_codes": "nz"}
+    assert g.geocode_kwargs == {"addressdetails": True, "country_codes": "nz"}
     assert g.reverse_kwargs == {"language": "en"}
     assert "Nominatim" in repr(g)
     instance = g.geocoder
@@ -131,13 +131,210 @@ def test_geocoder_unknown_service():
 
 
 # --------------------------------------------------------------------------- #
+# Cache policies
+# --------------------------------------------------------------------------- #
+
+
+def test_cache_policy_defaults_follow_provider_terms():
+    assert Geocoder("Nominatim").cache_policy == {"policy": "full", "max_age": None}
+    assert Geocoder("ArcGIS").cache_policy == {"policy": "off", "max_age": None}
+    assert Geocoder("GoogleV3", {"api_key": "k"}).cache_policy == {
+        "policy": "point",
+        "max_age": 30 * 86400,
+    }
+    assert Geocoder("osm", {"geocoder": "ArcGIS"}).cache_policy["policy"] == "off"
+
+
+def test_cache_policy_overrides():
+    assert Geocoder("ArcGIS", {"cache": "full"}).cache_policy["policy"] == "full"
+    g = Geocoder("GoogleV3", {"api_key": "k", "cache": {"max_age": 60}})
+    assert g.cache_policy == {"policy": "point", "max_age": 60}
+    g = Geocoder("Nominatim", {"cache": {"policy": "off"}})
+    assert g.cache_policy["policy"] == "off"
+    assert "cache" not in g.config, "never reaches the geopy constructor"
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "sometimes",
+        {"policy": "sometimes"},
+        {"max_age": -1},
+        {"max_age": True},
+        {"ttl": 5},
+        3,
+    ],
+)
+def test_cache_policy_rejects_bad_settings(setting):
+    with pytest.raises(ConfigError, match="cache"):
+        Geocoder("Nominatim", {"cache": setting})
+
+
+def test_cache_policy_off_always_asks_the_provider():
+    fake = FakeGeocoder([make_location("a", 0, 0)])
+    pool = GeocoderPool(
+        geocoders=[Geocoder.from_instance(fake, {**NO_RETRY, "cache": "off"})],
+        cache=Cache(),
+    )
+    pool.geocode("q")
+    pool.geocode("q")
+    assert len(fake.calls) == 2
+    assert len(some(pool.cache)) == 0
+
+
+def test_cache_policy_point_keeps_coordinates_only():
+    fake = FakeGeocoder([make_location("a", -41.2, 174.9, {"place_rank": 30})])
+    pool = GeocoderPool(
+        geocoders=[Geocoder.from_instance(fake, {**NO_RETRY, "cache": "point"})],
+        cache=Cache(),
+    )
+    first = pool.geocode("q")[0]
+    assert first.address == "a"
+    second = pool.geocode("q")[0]
+    assert len(fake.calls) == 1, "served from the cache"
+    assert second.point == first.point
+    assert second.address == "" and second.raw == {}
+    assert second.precision == Precision.UNKNOWN
+
+
+def test_cache_policy_max_age_expires_entries(monkeypatch):
+    fake = FakeGeocoder([make_location("a", 0, 0)])
+    pool = GeocoderPool(
+        geocoders=[
+            Geocoder.from_instance(fake, {**NO_RETRY, "cache": {"max_age": 100}})
+        ],
+        cache=Cache(),
+    )
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    pool.geocode("q")
+    pool.geocode("q")
+    assert len(fake.calls) == 1
+    monkeypatch.setattr(time, "time", lambda: now + 101)
+    pool.geocode("q")
+    assert len(fake.calls) == 2, "expired by the provider's max_age"
+
+
+def test_cache_policy_is_part_of_the_key():
+    assert Cache.key("A", {}, "geocode", {}, "q", "full") != Cache.key(
+        "A", {}, "geocode", {}, "q", "point"
+    )
+    assert Cache.key("A", {}, "geocode", {}, "q") == Cache.key(
+        "A", {}, "geocode", {}, "q", "full"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Named provider instances
+# --------------------------------------------------------------------------- #
+
+
+def test_named_provider_from_config():
+    """A block with a ``geocoder`` field is named by its key; the service
+    (and so the defaults and the class built) comes from the field."""
+    g = Geocoder(
+        "nominatim-local",
+        {"geocoder": "Nominatim", "domain": "nominatim.internal", "user_agent": "t"},
+    )
+    assert g.name == "nominatim-local"
+    assert g.service == "Nominatim"
+    assert g.config == {"domain": "nominatim.internal", "user_agent": "t"}
+    assert g.limits["min_delay_seconds"] == 1.0, "Nominatim default applies"
+    assert repr(g) == "Geocoder('nominatim-local', service='Nominatim')"
+    instance = g.geocoder
+    assert isinstance(instance, Nominatim)
+    assert instance.domain == "nominatim.internal"
+
+
+def test_named_provider_accepts_geopy_service_name():
+    g = Geocoder("osm", {"geocoder": "nominatim", "user_agent": "t"})
+    assert g.service == "Nominatim"
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"geocoder": "NoSuchService"},
+        {"geocoder": 3},
+    ],
+)
+def test_named_provider_rejects_bad_geocoder(config):
+    with pytest.raises(ConfigError, match="geocoder"):
+        Geocoder("x", config)
+
+
+def test_named_provider_rejects_geocoder_with_instance():
+    with pytest.raises(ConfigError, match="instance"):
+        Geocoder("x", {"geocoder": "Nominatim"}, instance=FakeGeocoder())
+
+
+def test_from_instance_with_name():
+    FakeNominatim = type("Nominatim", (FakeGeocoder,), {})
+    g = Geocoder.from_instance(FakeNominatim(), name="osm-local")
+    assert (g.name, g.service) == ("osm-local", "Nominatim")
+    assert g.limits["min_delay_seconds"] == 1.0
+
+
+def test_pool_holds_two_instances_of_one_service():
+    """Two providers of the same class under different names coexist, are
+    told apart in provenance, and share the service's precision mapping."""
+    FakeNominatim = type("Nominatim", (FakeGeocoder,), {})
+    public = FakeNominatim([make_location("a", -41.2, 174.9, {"place_rank": 26})])
+    local = FakeNominatim([make_location("b", -41.3, 174.8, {"place_rank": 30})])
+    pool = GeocoderPool(
+        geocoders=[
+            Geocoder.from_instance(public, NO_RETRY),
+            Geocoder.from_instance(local, NO_RETRY, name="nominatim-local"),
+        ]
+    )
+    assert len(pool) == 2
+    result = pool.geocode("q")
+    assert result.providers == ["Nominatim", "nominatim-local"]
+    assert [c.precision for c in result] == [Precision.STREET, Precision.POINT]
+    assert result.by_provider("nominatim-local").addresses == ["b"]
+    assert [c.properties["provider"] for c in result] == [
+        "Nominatim",
+        "nominatim-local",
+    ]
+
+
+def test_pool_named_providers_from_config():
+    pool = GeocoderPool(
+        {
+            "Nominatim": {"user_agent": "t"},
+            "nominatim-local": {"geocoder": "Nominatim", "domain": "x.internal"},
+        }
+    )
+    assert [g.name for g in pool.geocoders] == ["Nominatim", "nominatim-local"]
+    assert [g.service for g in pool.geocoders] == ["Nominatim", "Nominatim"]
+
+
+def test_cache_separates_named_instances_of_one_service():
+    """Two wrapped instances have identical (empty) configuration, so the
+    cache must key on the provider name to keep their answers apart."""
+    a = FakeGeocoder([make_location("a", 0, 0)])
+    b = FakeGeocoder([make_location("b", 1, 1)])
+    pool = GeocoderPool(
+        geocoders=[
+            Geocoder.from_instance(a, NO_RETRY, name="one"),
+            Geocoder.from_instance(b, NO_RETRY, name="two"),
+        ],
+        cache=Cache(),
+    )
+    assert pool.geocode("q").addresses == ["a", "b"]
+    assert pool.geocode("q").addresses == ["a", "b"], "from the cache"
+    assert (len(a.calls), len(b.calls)) == (1, 1)
+
+
+# --------------------------------------------------------------------------- #
 # Limits: rate limiting and retries
 # --------------------------------------------------------------------------- #
 
 
 def test_limits_defaults_and_provider_defaults():
     assert Geocoder("ArcGIS").limits == DEFAULT_LIMITS
-    assert Geocoder("ArcGIS").geocode_kwargs == {"out_fields": ["Addr_type", "Type"]}
+    fields = Geocoder("ArcGIS").geocode_kwargs["out_fields"]
+    assert fields[:2] == ["Addr_type", "Type"] and "StName" in fields
     nominatim = Geocoder("Nominatim", {"user_agent": "t"})
     assert nominatim.limits == {**DEFAULT_LIMITS, "min_delay_seconds": 1.0}
     assert nominatim.config == {"user_agent": "t"}, "limits are not passed to geopy"
@@ -241,7 +438,7 @@ def test_geocoder_config_expands_env(monkeypatch):
         {"user_agent": "${EG_UA}", "geocode": {"language": "${EG_LANG:-en}"}},
     )
     assert g.config == {"user_agent": "agent-from-env"}
-    assert g.geocode_kwargs == {"language": "en"}
+    assert g.geocode_kwargs == {"addressdetails": True, "language": "en"}
     assert g.geocoder.headers["User-Agent"] == "agent-from-env"
 
 
@@ -442,7 +639,7 @@ def test_arcgis_is_asked_for_addr_type():
     fake = FakeArcGIS([make_location("a", 0, 0)])
     GeocoderPool(geocoders=[fake]).geocode("q")
     assert fake.calls[-1][2] == PROVIDER_DEFAULTS["ArcGIS"]["geocode"]
-    assert fake.calls[-1][2] == {"out_fields": ["Addr_type", "Type"]}
+    assert {"Addr_type", "StName", "Postal"} <= set(fake.calls[-1][2]["out_fields"])
     # configuration and per-call arguments win over the defaults
     pool = GeocoderPool(
         geocoders=[Geocoder("ArcGIS", {"geocode": {"out_fields": "*"}}, fake)]
@@ -794,7 +991,7 @@ def test_live_reverse_from_configfile(configfile):
     assert isinstance(result, ReverseGeocode)
     assert len(result) >= 1
     assert all(c.precision != Precision.UNKNOWN for c in result)
-    assert isinstance(result.longest_common_substring(), str)
+    assert isinstance(result.common_tokens(), list)
     assert len(result.dedupe()) <= len(result)
     best = result.extract("Aurora Street, Petone")
     assert best and best[0][1] > 50

@@ -10,6 +10,7 @@ geographic coordinates and remain useful via ``__geo_interface__``.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable, Sequence
 from typing import Callable, TypeVar
 
@@ -127,22 +128,31 @@ def xy_array(points: Iterable[Point]) -> NDArray[np.float64]:
 # --------------------------------------------------------------------------- #
 
 
-def longest_common_substring(strings: Sequence[str]) -> str | None:
-    """The longest common substring of a sequence of strings, stripped of
-    surrounding whitespace. An empty string if there is none; None if there
-    are no strings.
+def tokens(string: str) -> list[str]:
+    """The words of a string, normalised for comparison: diacritics folded
+    (``Taitā`` to ``taita``), lower-cased, punctuation replaced by spaces
+    (rapidfuzz's ``default_process``), and split on whitespace.
+    """
+    folded = unicodedata.normalize("NFKD", string)
+    stripped = "".join(c for c in folded if not unicodedata.combining(c))
+    return str(default_process(stripped)).split()
+
+
+def common_tokens(strings: Sequence[str]) -> list[str]:
+    """The tokens (see :func:`tokens`) that every string contains, in the
+    order of their first appearance in the first string, without repeats.
+    Empty if there are no strings or nothing in common.
     """
     if not strings:
-        return None
-    if len(strings) == 1:
-        return strings[0]
-    substr = ""
-    first = strings[0]
-    for i in range(len(first)):
-        for j in range(len(first) - i + 1):
-            if j > len(substr) and all(first[i : i + j] in x for x in strings):
-                substr = first[i : i + j]
-    return substr.strip()
+        return []
+    shared = set.intersection(*(set(tokens(s)) for s in strings))
+    seen: set[str] = set()
+    result: list[str] = []
+    for token in tokens(strings[0]):
+        if token in shared and token not in seen:
+            seen.add(token)
+            result.append(token)
+    return result
 
 
 def fuzzy_dedupe(strings: Sequence[str], threshold: float = 95) -> list[int]:

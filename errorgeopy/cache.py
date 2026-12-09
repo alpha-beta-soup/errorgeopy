@@ -57,17 +57,19 @@ def canonical(value: Any) -> Any:
     return str(value)
 
 
-def _dump(location: GeopyLocation) -> dict[str, Any]:
+def _dump(location: GeopyLocation, point_only: bool = False) -> dict[str, Any]:
     point = location.point
-    return {
-        "address": location.address,
-        "point": [point.latitude, point.longitude, point.altitude],
-        "raw": location.raw,
-    }
+    entry: dict[str, Any] = {"point": [point.latitude, point.longitude, point.altitude]}
+    if not point_only:
+        entry["address"] = location.address
+        entry["raw"] = location.raw
+    return entry
 
 
 def _load(entry: Mapping[str, Any]) -> GeopyLocation:
-    return GeopyLocation(entry["address"], GeopyPoint(*entry["point"]), entry["raw"])
+    return GeopyLocation(
+        entry.get("address", ""), GeopyPoint(*entry["point"]), entry.get("raw", {})
+    )
 
 
 class Cache:
@@ -121,27 +123,39 @@ class Cache:
 
     @staticmethod
     def key(
-        service: str,
+        provider: str,
         config: Mapping[str, Any],
         method: str,
         kwargs: Mapping[str, Any],
         query: Any,
+        policy: str = "full",
     ) -> str:
-        """The cache key for a request: a SHA-256 hash of the geopy service
+        """The cache key for a request: a SHA-256 hash of the provider's
         name, the geocoder's constructor configuration (so secrets and
         server addresses contribute without being stored), the method, its
-        keyword arguments and the query."""
+        keyword arguments, the query, and the cache policy (so an entry
+        stored as a point only is never mistaken for a full one)."""
         payload = json.dumps(
-            [service, canonical(config), method, canonical(kwargs), canonical(query)],
+            [
+                provider,
+                canonical(config),
+                method,
+                canonical(kwargs),
+                canonical(query),
+                policy,
+            ],
             sort_keys=True,
             separators=(",", ":"),
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-    def get(self, key: str) -> list[GeopyLocation] | None:
+    def get(self, key: str, max_age: float | None = None) -> list[GeopyLocation] | None:
         """The cached locations for ``key``, or None if there are none or
-        the entry is older than :attr:`max_age`. An empty list is a cached
-        "no match"."""
+        the entry is older than :attr:`max_age` (or ``max_age``, if given
+        and smaller). An expired entry is deleted. An empty list is a cached
+        "no match"; a location stored as a point only comes back with an
+        empty address and raw response."""
+        limits = [a for a in (self._max_age, max_age) if a is not None]
         with self._lock:
             row = self._connection.execute(
                 "SELECT created, value FROM entries WHERE key = ?", (key,)
@@ -149,7 +163,7 @@ class Cache:
             if row is None:
                 return None
             created, value = row
-            if self._max_age is not None and time.time() - created > self._max_age:
+            if limits and time.time() - created > min(limits):
                 with self._connection:
                     self._connection.execute(
                         "DELETE FROM entries WHERE key = ?", (key,)
@@ -157,12 +171,16 @@ class Cache:
                 return None
         return [_load(entry) for entry in json.loads(value)]
 
-    def put(self, key: str, locations: Iterable[GeopyLocation]) -> bool:
-        """Caches ``locations`` under ``key``, replacing any existing entry.
-        Returns False, with a warning, if a raw response cannot be
-        serialised as JSON, in which case nothing is stored."""
+    def put(
+        self, key: str, locations: Iterable[GeopyLocation], point_only: bool = False
+    ) -> bool:
+        """Caches ``locations`` under ``key``, replacing any existing entry;
+        with ``point_only``, only their coordinates (for providers whose
+        terms allow no more to be kept). Returns False, with a warning, if a
+        raw response cannot be serialised as JSON, in which case nothing is
+        stored."""
         try:
-            value = json.dumps([_dump(loc) for loc in locations])
+            value = json.dumps([_dump(loc, point_only) for loc in locations])
         except (TypeError, ValueError) as exc:
             warnings.warn(
                 f"response not cached, not JSON-serialisable: {exc}", stacklevel=2

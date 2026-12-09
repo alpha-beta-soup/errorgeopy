@@ -19,14 +19,10 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [ ] **Per-provider concurrency.** A `limits.concurrency` setting for
       providers that allow parallel requests, so bulk runs are not limited to
       one in-flight request per provider.
-- [ ] **Named provider instances.** The pool dedupes providers by geopy class
-      name, so two Nominatim instances (say, a public and a self-hosted server)
-      cannot coexist, and provenance cannot tell them apart. Allow a
-      user-chosen key in configuration with a `geocoder: Nominatim` field, and
-      use that key as `Candidate.provider`.
-- [ ] **Component-wise reverse geocoding comparison.** Use libpostal (pypostal)
-      to parse candidate addresses and report agreement per component (street,
-      suburb, postcode) instead of whole-string fuzzy scores.
+- [ ] **libpostal fallback for components.** `Candidate.components` comes
+      from providers' structured responses; parse the address string with
+      libpostal (pypostal) for providers that return only a string, behind an
+      optional extra.
 - [ ] **Dendrogram.** `_clustering.linkage_matrix` already exists; expose a
       `LocationClusters.dendrogram()` (scipy) and document hierarchical
       clustering as the recommended method for tiny point sets.
@@ -56,5 +52,11 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [x] Match precision: `Precision` scale, `Candidate.precision`, `at_least()`,
       `Cluster.precision`, `register_precision()`; ArcGIS asked for `Addr_type`.
 - [x] Agreement score: `Geocode.agreement(distance)` and `medoid_distances`.
+- [x] Per-provider cache policies (full, point, off) from providers' terms.
+- [x] Address components with per-component agreement; geometry shared by
+      `Geocode` and `ReverseGeocode`; reverse consensus, similarity and
+      displacement from the query point; `common_tokens()`.
+- [x] Named provider instances: `geocoder:` field in configuration,
+      `Geocoder.from_instance(name=...)`.
 - [x] Bulk geocoding: `geocode_many()`/`reverse_many()`, per-provider rate
       limits and retries (`limits` block), SQLite `Cache`, `query` on results.

@@ -21,17 +21,14 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, Callable, Literal, Union
+from typing import Any, Callable, Generic, Literal, Union
 
 import numpy as np
-import shapely
 from numpy.typing import NDArray
-from shapely.geometry import GeometryCollection, MultiPoint, Point, Polygon
-from shapely.geometry.base import BaseGeometry
+from shapely.geometry import GeometryCollection, MultiPoint, Point
 
-from errorgeopy import _clustering, _utils
-from errorgeopy._utils import CoordinateTransform
-from errorgeopy.candidate import Candidate, CandidateCollection, CandidatesLike
+from errorgeopy import _clustering
+from errorgeopy.candidate import C, Candidate, CandidateCollection
 from errorgeopy.precision import Precision
 
 ClusterMethodName = Literal["dbscan", "hierarchical"]
@@ -47,231 +44,32 @@ class Geocode(CandidateCollection):
     :class:`~errorgeopy.Candidate` objects, one per answer per provider, with
     ways to measure how far apart the answers are.
 
-    Geometry (``centroid``, ``mbc``, ``convex_hull``, ``concave_hull()``,
-    ``clusters()``) is computed in a local azimuthal equidistant projection
-    centred on the candidates, so distances are in metres, and is returned
-    in WGS84 longitude/latitude. Anything that takes parameters is a method;
-    anything that does not is a property. :attr:`mbc_radius`
+    All of the geometry comes from :class:`~errorgeopy.CandidateCollection`:
+    ``centroid``, ``medoid``, ``mbc``, ``convex_hull``, ``concave_hull()``
+    and ``clusters()`` are computed in a local azimuthal equidistant
+    projection centred on the candidates, so distances are in metres, and
+    are returned in WGS84 longitude/latitude. Anything that takes parameters
+    is a method; anything that does not is a property. :attr:`mbc_radius`
     (metres) and :meth:`agreement` (a share between 0 and 1) summarise the
     disagreement as single numbers.
     """
 
-    def __init__(self, candidates: CandidatesLike = None, query: Any = None) -> None:
-        super().__init__(candidates, query=query)
-        self._cache: dict[str, Any] = {}
-
-    # ------------------------------------------------------------------ #
-    # Projection
-    # ------------------------------------------------------------------ #
-
-    def _projection(self) -> tuple[CoordinateTransform, CoordinateTransform]:
-        """``(forward, inverse)`` functions between WGS84 and a local
-        azimuthal equidistant projection centred on the candidates.
-        """
-        if "projection" not in self._cache:
-            lons = [p.longitude for p in self.points]
-            lats = [p.latitude for p in self.points]
-            crs = _utils.local_crs(sum(lons) / len(lons), sum(lats) / len(lats))
-            self._cache["projection"] = _utils.projection_functions(crs)
-        forward, inverse = self._cache["projection"]
-        return forward, inverse
-
-    def _to_local(self, geom: _utils.Geometry) -> _utils.Geometry:
-        return _utils.project(geom, self._projection()[0])
-
-    def _to_wgs84(self, geom: _utils.Geometry) -> _utils.Geometry:
-        return _utils.project(geom, self._projection()[1])
-
-    def _shapely_points(self) -> list[Point]:
-        """Candidate points as 3D ``shapely.geometry.Point`` objects in
-        WGS84 (x=longitude, y=latitude, z=altitude).
-        """
-        return [c.geometry for c in self._candidates]
-
-    def _projected_points(self) -> list[Point]:
-        """Candidate points as 2D ``shapely.geometry.Point`` objects in the
-        local projection, in metres.
-        """
-        if "projected" not in self._cache:
-            self._cache["projected"] = [
-                self._to_local(Point(p.longitude, p.latitude)) for p in self.points
-            ]
-        projected: list[Point] = self._cache["projected"]
-        return projected
-
-    def _projected_xy(self) -> NDArray[np.float64]:
-        """Candidate points as an ``(n, 2)`` array in the local projection,
-        in metres.
-        """
-        return _utils.xy_array(self._projected_points())
-
-    # ------------------------------------------------------------------ #
-    # Geometry
-    # ------------------------------------------------------------------ #
-
-    @property
-    def multipoint(self) -> MultiPoint | None:
-        """A ``shapely.geometry.MultiPoint`` of the candidates, in WGS84, or
-        None if there are no candidates.
-        """
-        if not self._candidates:
-            return None
-        return MultiPoint(self._shapely_points())
-
-    @property
-    def centroid(self) -> Point | None:
-        """A ``shapely.geometry.Point`` at the geometric centre of all
-        candidates, computed in metres and returned in WGS84, or None if
-        there are no candidates.
-        """
-        if not self._candidates:
-            return None
-        return self._to_wgs84(MultiPoint(self._projected_points()).centroid)
-
-    @property
-    def medoid(self) -> Candidate | None:
-        """The candidate nearest to the geometric centre of all of the
-        candidates (the first such, on ties), or None if there are no
-        candidates. Unlike :attr:`centroid` this is an actual answer from an
-        actual provider.
-        """
-        if not self._candidates:
-            return None
-        projected = self._projected_points()
-        index = _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
-        return self._candidates[index]
-
-    @property
-    def medoid_distances(self) -> list[float]:
-        """The distance in metres from each candidate to the :attr:`medoid`,
-        in candidate order (so the medoid's own entry is 0). Empty if there
-        are no candidates.
-        """
-        if not self._candidates:
-            return []
-        projected = self._projected_points()
-        centre = projected[
-            _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
-        ]
-        return [float(centre.distance(p)) for p in projected]
-
-    def agreement(self, distance: float = 1000.0) -> float | None:
-        """How much the candidates agree, as the share of them that lie
-        within ``distance`` metres of the :attr:`medoid`: 1 when every answer
-        is within that distance of the most central one, down to ``1 / n``
-        when none of the others is. A dimensionless companion to
-        :attr:`mbc_radius`. Needs at least two candidates, or else None.
-
-        When some providers return several results, measure agreement among
-        their first choices so that each provider counts once::
-
-            result.first_choices().agreement(500)
-
-        Args:
-            distance: the radius in metres within which two answers are
-                taken to agree. Defaults to 1000, as for :meth:`clusters`.
-        """
-        if len(self) < 2:
-            return None
-        if distance < 0:
-            raise ValueError("distance must be non-negative")
-        distances = self.medoid_distances
-        return sum(d <= distance for d in distances) / len(distances)
-
-    @property
-    def mbc(self) -> Polygon | None:
-        """The minimum bounding circle of the candidates as a
-        ``shapely.geometry.Polygon`` in WGS84. Needs at least two candidates,
-        or else this property is None. If all candidates coincide the result
-        is an empty polygon (see :attr:`mbc_radius`, which is then 0).
-        """
-        if len(self) < 2:
-            return None
-        circle = shapely.minimum_bounding_circle(MultiPoint(self._projected_points()))
-        return self._to_wgs84(Polygon(circle))
-
-    @property
-    def mbc_radius(self) -> float | None:
-        """The radius in metres of the minimum bounding circle of the
-        candidates: a single-number summary of how far apart the geocoders'
-        answers are. Needs at least two candidates, or else None.
-        """
-        if len(self) < 2:
-            return None
-        return float(
-            shapely.minimum_bounding_radius(MultiPoint(self._projected_points()))
-        )
-
-    def concave_hull(
-        self, ratio: float = 0.3, allow_holes: bool = False
-    ) -> BaseGeometry | None:
-        """A concave hull of the candidates as a ``shapely.geometry.Polygon``
-        in WGS84, computed with ``shapely.concave_hull`` in the local
-        projection. Needs at least four candidates, or else returns None. If
-        the candidates are collinear the result degenerates to a
-        ``LineString``.
-
-        Args:
-            ratio: between 0 and 1. Higher values are closer to the convex
-                hull; 1 is the convex hull. Defaults to 0.3.
-            allow_holes: whether the hull may contain holes.
-        """
-        if len(self) < 4:
-            return None
-        hull = shapely.concave_hull(
-            MultiPoint(self._projected_points()), ratio=ratio, allow_holes=allow_holes
-        )
-        return self._to_wgs84(hull)
-
-    @property
-    def convex_hull(self) -> BaseGeometry | None:
-        """A convex hull of the candidates as a ``shapely.geometry.Polygon``
-        in WGS84. Needs at least three candidates, or else this property is
-        None. If the candidates are collinear the result degenerates to a
-        ``LineString``, and if they coincide, to a ``Point``.
-        """
-        if len(self) < 3:
-            return None
-        return self._to_wgs84(MultiPoint(self._projected_points()).convex_hull)
-
-    # ------------------------------------------------------------------ #
-    # Clustering
-    # ------------------------------------------------------------------ #
-
-    def clusters(
-        self, method: ClusterMethod = "dbscan", **kwargs: Any
-    ) -> GeocodeClusters:
-        """Clusters identified in the candidates, as a
-        :class:`GeocodeClusters` object. With no arguments: DBSCAN with a
-        1 km neighbourhood.
-
-        Args:
-            method: ``"dbscan"`` (default), ``"hierarchical"``, or a function
-                taking an ``(n, 2)`` array of coordinates in metres and
-                returning ``(n,)`` integer labels, ``-1`` for noise.
-            **kwargs: passed to the clustering function. Distances are in
-                metres. For ``"dbscan"``: ``epsilon`` (default 1000) and
-                ``min_samples`` (default 1). For ``"hierarchical"``:
-                ``linkage`` (default ``"complete"``) and either ``distance``
-                (default 1000) or ``n_clusters``.
-        """
-        return GeocodeClusters(self, method=method, **kwargs)
-
 
 @dataclass(frozen=True)
-class Cluster:
+class Cluster(Generic[C]):
     """One cluster of candidates: a group of answers that lie close together,
     and so a group of providers that agree.
 
     Attributes:
         label: the id of the cluster; 0 is the largest cluster.
-        members: the candidates in the cluster, as a :class:`Geocode`, so
-            every geometric property of a whole result is available for a
-            cluster too.
+        members: the candidates in the cluster, as a collection of the same
+            type as the result that was clustered (a :class:`Geocode` or
+            :class:`~errorgeopy.ReverseGeocode`), so every property of a
+            whole result is available for a cluster too.
     """
 
     label: int
-    members: Geocode
+    members: C
 
     def __post_init__(self) -> None:
         if not self.members:
@@ -338,19 +136,20 @@ def _reject_unknown(kwargs: dict[str, Any], method: str) -> None:
         raise TypeError(f"unexpected arguments for {method!r}: {sorted(kwargs)}")
 
 
-class GeocodeClusters:
-    """The candidates of a :class:`Geocode` organised into clusters of
+class GeocodeClusters(Generic[C]):
+    """The candidates of a :class:`Geocode` (or any
+    :class:`~errorgeopy.CandidateCollection`) organised into clusters of
     nearby answers. Iterating yields :class:`Cluster` objects, largest
     first.
     """
 
     def __init__(
-        self, geocode: Geocode, method: ClusterMethod = "dbscan", **kwargs: Any
+        self, geocode: C, method: ClusterMethod = "dbscan", **kwargs: Any
     ) -> None:
         self._geocode = geocode
         self._labeller = _resolve_method(method, dict(kwargs))
         self._labels: NDArray[np.int64] | None = None
-        self._clusters: list[Cluster] | None = None
+        self._clusters: list[Cluster[C]] | None = None
 
     def __len__(self) -> int:
         return len(self.clusters)
@@ -361,15 +160,15 @@ class GeocodeClusters:
     def __repr__(self) -> str:
         return f"GeocodeClusters({self.clusters!r})"
 
-    def __getitem__(self, index: int) -> Cluster:
+    def __getitem__(self, index: int) -> Cluster[C]:
         return self.clusters[index]
 
-    def __iter__(self) -> Iterator[Cluster]:
+    def __iter__(self) -> Iterator[Cluster[C]]:
         return iter(self.clusters)
 
     @property
-    def geocode(self) -> Geocode:
-        """The :class:`Geocode` that was clustered."""
+    def geocode(self) -> C:
+        """The collection that was clustered."""
         return self._geocode
 
     @property
@@ -384,7 +183,7 @@ class GeocodeClusters:
         return self._labels
 
     @property
-    def clusters(self) -> list[Cluster]:
+    def clusters(self) -> list[Cluster[C]]:
         """A list of :class:`Cluster` objects, largest cluster first. Empty
         if there are no candidates.
         """
@@ -394,7 +193,7 @@ class GeocodeClusters:
         return self._clusters
 
     @property
-    def noise(self) -> Geocode:
+    def noise(self) -> C:
         """The candidates that belong to no cluster (only possible with DBSCAN
         and ``min_samples`` above 1).
         """
@@ -454,7 +253,7 @@ class GeocodeClusters:
                 groups.setdefault(label, []).append(i)
         ordered = sorted(groups.values(), key=lambda idx: (-len(idx), idx[0]))
         labels = np.full(n, -1, dtype=np.int64)
-        clusters: list[Cluster] = []
+        clusters: list[Cluster[C]] = []
         for new_label, members in enumerate(ordered):
             labels[members] = new_label
             clusters.append(

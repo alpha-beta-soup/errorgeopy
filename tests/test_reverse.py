@@ -1,3 +1,4 @@
+import pytest
 from rapidfuzz import fuzz
 
 from errorgeopy import Candidate, ReverseGeocode
@@ -19,7 +20,7 @@ def test_construction(petone):
 def test_empty_methods_return_empty():
     addr = ReverseGeocode()
     assert addr.dedupe() == ReverseGeocode()
-    assert addr.longest_common_substring() == ""
+    assert addr.common_tokens() == []
     assert addr.extract("anything") == []
     assert str(addr) == ""
 
@@ -51,19 +52,47 @@ def test_dedupe_keeps_longest_of_group():
     assert deduped.providers == ["B"]
 
 
-def test_longest_common_substring(petone):
+def test_common_tokens(petone):
+    """Tokens every address shares, in first-address order: "Street" is
+    not among them because ArcGIS abbreviates it, and "10" because Photon
+    and GoogleV3 omit the house number."""
     addr = ReverseGeocode(petone)
-    lcs = addr.longest_common_substring()
-    assert isinstance(lcs, str)
-    assert "Petone, Lower Hutt" in lcs
-    assert all(lcs in str(a) for a in petone)
-    assert isinstance(addr.longest_common_substring(dedupe=True), str)
-    assert ReverseGeocode([petone[0]]).longest_common_substring() == str(petone[0])
+    assert addr.common_tokens() == ["petone", "lower", "hutt", "5012"]
+    only = ReverseGeocode([petone[0]])
+    assert (
+        only.common_tokens()
+        == "10 aurora street petone lower hutt 5012 new zealand".split()
+    )
 
 
-def test_longest_common_substring_none_in_common():
+def test_common_tokens_ignores_formatting():
+    addresses = [
+        "355, High Street, Lower Hutt Central, Lower Hutt, Wellington, 5010",
+        "355 High Street, Lower Hutt, Wellington 5010, NZL",
+        "355, HIGH STREET, 5010, High Street, Lower Hutt, Wellington",
+    ]
+    addr = ReverseGeocode([make_candidate(a, 0, 0) for a in addresses])
+    assert addr.common_tokens() == [
+        "355",
+        "high",
+        "street",
+        "lower",
+        "hutt",
+        "wellington",
+        "5010",
+    ]
+
+
+def test_common_tokens_folds_diacritics():
+    addr = ReverseGeocode(
+        [make_candidate("High Street, Taitā", 0, 0), make_candidate("Taita", 0, 0)]
+    )
+    assert addr.common_tokens() == ["taita"]
+
+
+def test_common_tokens_none_in_common():
     locs = [make_candidate("abc", 0, 0), make_candidate("xyz", 0, 0)]
-    assert ReverseGeocode(locs).longest_common_substring() == ""
+    assert ReverseGeocode(locs).common_tokens() == []
 
 
 def test_extract(petone):
@@ -92,3 +121,88 @@ def test_extract_custom_scorer(petone):
     addr = ReverseGeocode(petone)
     result = addr.extract("petone", scorer=fuzz.partial_ratio)
     assert result[0][1] == 100
+
+
+# --------------------------------------------------------------------------- #
+# Consensus and similarity
+# --------------------------------------------------------------------------- #
+
+
+def test_consensus_and_similarities(petone):
+    addr = ReverseGeocode(petone)
+    consensus = addr.consensus
+    assert consensus is not None
+    assert consensus in petone[:3], "Jackson Street is the odd one out"
+    sims = addr.similarities
+    assert len(sims) == len(petone)
+    assert sims[petone.index(consensus)] == 1.0
+    assert all(0 <= s <= 1 for s in sims)
+    assert sims[3] == min(sims), "Jackson Street is least like the consensus"
+    overall = addr.similarity()
+    assert overall is not None and 0.5 < overall < 1
+
+
+def test_consensus_edge_cases(petone):
+    assert ReverseGeocode().consensus is None
+    assert ReverseGeocode().similarities == []
+    assert ReverseGeocode().similarity() is None
+    one = ReverseGeocode([petone[0]])
+    assert one.consensus == petone[0]
+    assert one.similarities == [1.0]
+    assert one.similarity() is None
+    same = ReverseGeocode([petone[0], make_candidate(str(petone[0]), 0, 0, "B")])
+    assert same.similarity() == 1.0
+
+
+# --------------------------------------------------------------------------- #
+# Displacement from the query point
+# --------------------------------------------------------------------------- #
+
+
+def test_displacements(petone):
+    addr = ReverseGeocode(petone, query=(-41.2296258, 174.8828724))
+    d = addr.displacements
+    assert len(d) == len(petone)
+    assert d[0] == pytest.approx(0, abs=0.01), "Nominatim's answer is the query"
+    assert all(0 <= x < 50 for x in d[:3]), "the others are within metres"
+    assert d[3] > 100, "Jackson Street is elsewhere"
+    assert addr.nearest == petone[0]
+    assert addr.by_provider("GoogleV3").displacements == [pytest.approx(d[3])]
+
+
+def test_displacements_query_forms(petone):
+    from geopy.point import Point as GeopyPoint
+
+    for query in ("-41.2296258, 174.8828724", GeopyPoint(-41.2296258, 174.8828724)):
+        assert ReverseGeocode(petone, query=query).displacements[0] == pytest.approx(
+            0, abs=0.01
+        )
+
+
+def test_displacements_edge_cases(petone):
+    assert ReverseGeocode(petone).displacements == [], "no query"
+    assert ReverseGeocode(petone).nearest is None
+    assert ReverseGeocode(query=(0, 0)).displacements == []
+    assert ReverseGeocode(query=(0, 0)).nearest is None
+    with pytest.raises(ValueError, match="not a point"):
+        _ = ReverseGeocode(petone, query="Petone").displacements
+
+
+# --------------------------------------------------------------------------- #
+# Geometry shared with Geocode
+# --------------------------------------------------------------------------- #
+
+
+def test_reverse_has_geometry(petone):
+    addr = ReverseGeocode(petone, query=(-41.2296258, 174.8828724))
+    assert addr.medoid in petone[:3]
+    assert addr.mbc_radius is not None and 100 < addr.mbc_radius < 2000
+    assert addr.centroid is not None
+    assert addr.convex_hull is not None
+    assert addr.agreement(50) == pytest.approx(3 / 4)
+    clusters = addr.clusters(epsilon=100)
+    assert len(clusters) == 2
+    assert all(isinstance(c.members, ReverseGeocode) for c in clusters)
+    assert clusters[0].members.query == addr.query
+    assert clusters[0].members.consensus is not None
+    assert clusters[1].members.addresses == [str(petone[3])]

@@ -5,7 +5,13 @@ answers. It exposes methods that operate on this set of results, including:
 
 - de-duplication
 - extracting the results that best match a pre-expected outcome
-- finding the longest common substring of candidate addresses
+- finding the words common to every candidate address
+- a consensus address, and how similar the addresses are to it
+- how far each provider's answer lies from the point that was asked about
+
+All of the geometry of :class:`~errorgeopy.Geocode` (centroid, medoid,
+bounding circle, hulls, clusters) is available too, through the shared base
+class, over the points of the features the providers matched.
 
 Fuzzy string matching is provided by rapidfuzz.
 
@@ -16,8 +22,10 @@ from __future__ import annotations
 
 from typing import Callable
 
+from geopy.point import Point as GeopyPoint
 from rapidfuzz import fuzz, process
 from rapidfuzz.utils import default_process
+from shapely.geometry import Point
 
 from errorgeopy import _utils
 from errorgeopy.candidate import Candidate, CandidateCollection
@@ -62,17 +70,107 @@ class ReverseGeocode(CandidateCollection):
         keep = _utils.fuzzy_dedupe(self.addresses, threshold)
         return self._new(self._candidates[i] for i in keep)
 
-    def longest_common_substring(self, dedupe: bool = False) -> str:
-        """Returns the longest common substring of the reverse geocoded
-        addresses. If there is no common substring, or it is only whitespace, or
-        there are no addresses, an empty string is returned.
+    def common_tokens(self) -> list[str]:
+        """The words that every candidate address contains. Addresses are
+        compared token by token after lower-casing, folding diacritics and
+        dropping punctuation, so differences of formatting between providers
+        (``355 High`` against ``355, High``) do not matter, but abbreviations
+        (``St`` against ``Street``) do. Tokens come in the order of their
+        first appearance in the first address, without repeats. Empty if
+        there are no candidates or nothing in common.
 
-        Args:
-            dedupe: whether to first de-duplicate the set of addresses.
-                Defaults to False.
+        A shared word is not a shared place: "Cornwall Road" and "Queens
+        Road" have ``road`` in common. Prefer :attr:`agreed_components`
+        and :meth:`component_agreement`, which compare the parts of the
+        address, whenever the providers supply components; this is the
+        fallback for those that return only a string.
         """
-        addresses = self.dedupe().addresses if dedupe else self.addresses
-        return _utils.longest_common_substring(addresses) or ""
+        return _utils.common_tokens(self.addresses)
+
+    # ------------------------------------------------------------------ #
+    # Consensus
+    # ------------------------------------------------------------------ #
+
+    def _similarity_matrix(self) -> list[list[float]]:
+        """Pairwise ``token_set_ratio`` between the addresses, 0 to 1."""
+        if "similarity" not in self._cache:
+            processed = [default_process(a) for a in self.addresses]
+            self._cache["similarity"] = [
+                [
+                    1.0 if i == j else fuzz.token_set_ratio(a, b) / 100
+                    for j, b in enumerate(processed)
+                ]
+                for i, a in enumerate(processed)
+            ]
+        matrix: list[list[float]] = self._cache["similarity"]
+        return matrix
+
+    @property
+    def consensus(self) -> Candidate | None:
+        """The candidate whose address is most similar to all the others
+        (by ``rapidfuzz.fuzz.token_set_ratio``; the first such on ties): a
+        representative answer, as :attr:`medoid` is for position. None if
+        there are no candidates.
+        """
+        if not self._candidates:
+            return None
+        totals = [sum(row) for row in self._similarity_matrix()]
+        return self._candidates[totals.index(max(totals))]
+
+    @property
+    def similarities(self) -> list[float]:
+        """How similar each candidate's address is to the :attr:`consensus`,
+        between 0 and 1, in candidate order (so the consensus's own entry is
+        1). Empty if there are no candidates.
+        """
+        if not self._candidates:
+            return []
+        matrix = self._similarity_matrix()
+        totals = [sum(row) for row in matrix]
+        return list(matrix[totals.index(max(totals))])
+
+    def similarity(self) -> float | None:
+        """How alike the addresses are overall: the mean pairwise
+        ``token_set_ratio`` between them, from 0 (nothing in common) to 1
+        (all the same words). Needs at least two candidates, or else None.
+        Compare :meth:`agreement`, which measures position.
+        """
+        n = len(self._candidates)
+        if n < 2:
+            return None
+        matrix = self._similarity_matrix()
+        pairs = [matrix[i][j] for i in range(n) for j in range(i + 1, n)]
+        return sum(pairs) / len(pairs)
+
+    # ------------------------------------------------------------------ #
+    # Displacement from the query
+    # ------------------------------------------------------------------ #
+
+    @property
+    def displacements(self) -> list[float]:
+        """The distance in metres from the point that was asked about
+        (:attr:`query`) to each candidate, in candidate order: how far each
+        provider moved to find something to name. Empty if there is no query
+        or there are no candidates; raises ``ValueError`` if the query cannot
+        be read as a point.
+        """
+        if self._query is None or not self._candidates:
+            return []
+        try:
+            origin = GeopyPoint(self._query)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"query is not a point: {self._query!r}") from exc
+        local = self._to_local(Point(origin.longitude, origin.latitude))
+        return [float(local.distance(p)) for p in self._projected_points()]
+
+    @property
+    def nearest(self) -> Candidate | None:
+        """The candidate nearest the point that was asked about (the first
+        such on ties), or None if there is no query or no candidates."""
+        displacements = self.displacements
+        if not displacements:
+            return None
+        return self._candidates[displacements.index(min(displacements))]
 
     def extract(
         self, expectation: str, limit: int = 4, scorer: Scorer = fuzz.WRatio

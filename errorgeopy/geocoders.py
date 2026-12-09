@@ -17,6 +17,12 @@ name of the geocoder that produced it and the precision it claims.
 Configuration values may refer to environment variables as ``${NAME}`` or
 ``${NAME:-default}``, so that API keys can be kept out of configuration files.
 
+A provider is normally named after its geopy class, but a configuration block
+may carry a ``geocoder`` field naming the class, in which case the block's key
+is a name of your choosing. That lets two instances of the same software (say
+the public Nominatim and a self-hosted one, or two Pelias servers) sit in one
+pool and be told apart in every result's provenance.
+
 A few providers need particular settings to behave well: Nominatim asks for
 at most one request per second, and ArcGIS only reports match precision when
 asked. ``PROVIDER_DEFAULTS`` holds those settings, which apply unless the
@@ -60,17 +66,64 @@ R = TypeVar("R", Geocode, ReverseGeocode)
 
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 _RESERVED_KEYS = ("geocode", "reverse", "limits")
+CACHE_POLICIES = ("full", "point", "off")
+"""What a :class:`~errorgeopy.Cache` may keep of a provider's answers:
+``"full"`` (address, point and raw response), ``"point"`` (coordinates only,
+so a cached candidate has no address, precision or components) or ``"off"``
+(nothing: every query goes to the provider)."""
+
+DEFAULT_CACHE: dict[str, Any] = {"policy": "full", "max_age": None}
+"""The ``cache`` setting applied to every provider beneath
+:data:`PROVIDER_DEFAULTS` and the configuration: keep everything, for as
+long as the :class:`~errorgeopy.Cache` itself allows."""
+
+_ARCGIS_FIELDS = (
+    "Addr_type",
+    "Type",
+    "AddNum",
+    "StPreDir",
+    "StPreType",
+    "StName",
+    "StType",
+    "StDir",
+    "StAddr",
+    "District",
+    "Nbrhd",
+    "City",
+    "Region",
+    "Postal",
+    "CntryName",
+)
 
 PROVIDER_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
-    "Nominatim": {"limits": {"min_delay_seconds": 1.0}},
-    "ArcGIS": {"geocode": {"out_fields": ["Addr_type", "Type"]}},
+    "Nominatim": {
+        "limits": {"min_delay_seconds": 1.0},
+        "geocode": {"addressdetails": True},
+    },
+    "OpenMapQuest": {"geocode": {"addressdetails": True}},
+    "PickPoint": {"geocode": {"addressdetails": True}},
+    "ArcGIS": {
+        "geocode": {"out_fields": list(_ARCGIS_FIELDS)},
+        "cache": {"policy": "off"},
+    },
+    "GoogleV3": {"cache": {"policy": "point", "max_age": 30 * 86400}},
 }
-"""Per-service defaults for the ``geocode``, ``reverse`` and ``limits``
-configuration blocks, keyed by geopy geocoder class name, applied beneath
-whatever the configuration sets. Nominatim's usage policy asks for at most
-one request per second. ArcGIS only reports its ``Addr_type`` (the basis of
-:class:`~errorgeopy.Precision` for that provider) when ``out_fields`` asks
-for it."""
+"""Per-service defaults for the ``geocode``, ``reverse``, ``limits`` and
+``cache`` configuration blocks, keyed by geopy geocoder class name, applied
+beneath whatever the configuration sets.
+
+The ``cache`` defaults follow the providers' published terms as of late
+2026, which you should check for yourself before keeping a cache on disk:
+the ArcGIS World Geocoding Service forbids storing results unless the
+request sets ``forStorage`` (a billed option geopy does not expose), so it is
+not cached at all; Google permits caching coordinates only, for up to 30
+days, so only the point is kept and it expires; Nominatim asks that results
+*be* cached. Nominatim's usage policy asks for at most
+one request per second, and it (like the Nominatim-based OpenMapQuest and
+PickPoint) only returns address components for forward geocoding when
+``addressdetails`` is requested. ArcGIS only reports its ``Addr_type`` (the
+basis of :class:`~errorgeopy.Precision` for that provider) and the address
+components when ``out_fields`` asks for them."""
 
 DEFAULT_LIMITS: dict[str, Any] = {
     "min_delay_seconds": 0.0,
@@ -137,6 +190,38 @@ def default_geocoders() -> list[GeopyGeocoder]:
     ]
 
 
+def _cache_block(name: str, *settings: Any) -> dict[str, Any]:
+    """The effective ``cache`` setting from :data:`DEFAULT_CACHE` and then
+    each of ``settings`` in turn: a policy name, or a mapping with
+    ``policy`` and ``max_age`` (seconds, or None) keys."""
+    result = dict(DEFAULT_CACHE)
+    for setting in settings:
+        if setting is None:
+            continue
+        if isinstance(setting, str):
+            setting = {"policy": setting}
+        if not isinstance(setting, Mapping):
+            raise ConfigError(f"{name!r}: cache must be a policy name or a mapping")
+        unknown = set(setting) - set(DEFAULT_CACHE)
+        if unknown:
+            raise ConfigError(
+                f"{name!r}: unknown cache settings {sorted(unknown)}; "
+                f"choose from {sorted(DEFAULT_CACHE)}"
+            )
+        result.update(setting)
+    if result["policy"] not in CACHE_POLICIES:
+        raise ConfigError(
+            f"{name!r}: unknown cache policy {result['policy']!r}; "
+            f"choose from {list(CACHE_POLICIES)}"
+        )
+    age = result["max_age"]
+    if age is not None and (
+        isinstance(age, bool) or not isinstance(age, (int, float)) or age < 0
+    ):
+        raise ConfigError(f"{name!r}: cache max_age must be a non-negative number")
+    return result
+
+
 def _service_name(name: str) -> str:
     """The geopy geocoder class name for a service name, without building
     the geocoder; the name itself if geopy does not know it."""
@@ -166,26 +251,50 @@ class Geocoder:
         """A single geocoding service with configuration.
 
         Args:
-            name: Name of the geocoding service. Must be a name used by geopy
-                (e.g. "Nominatim", "ArcGIS", "GoogleV3") unless ``instance``
-                is given.
+            name: Name of the provider, as it will appear in
+                :attr:`Candidate.provider <errorgeopy.Candidate.provider>`.
+                Must be a name used by geopy (e.g. "Nominatim", "ArcGIS",
+                "GoogleV3") unless ``config`` has a ``geocoder`` key or
+                ``instance`` is given, in which case it is free text.
             config: Configuration for that geocoder, meeting the geopy API.
-                The keys ``geocode`` and ``reverse`` are reserved for keyword
-                arguments to those methods, and ``limits`` for
-                ``min_delay_seconds`` (between requests), ``max_retries``
-                and ``error_wait_seconds`` (on service errors); all other
-                keys are passed to the geopy geocoder's constructor.
-                ``${NAME}`` references to environment variables are
-                expanded. :data:`PROVIDER_DEFAULTS` applies beneath.
+                The key ``geocoder`` names the geopy geocoder class to build
+                when ``name`` is not one; ``geocode`` and ``reverse`` are
+                reserved for keyword arguments to those methods, and
+                ``limits`` for ``min_delay_seconds`` (between requests),
+                ``max_retries`` and ``error_wait_seconds`` (on service
+                errors), and ``cache`` for what a
+                :class:`~errorgeopy.Cache` may keep of this provider's
+                answers (a policy from :data:`CACHE_POLICIES`, or a mapping
+                of ``policy`` and ``max_age`` in seconds); all other keys
+                are passed to the geopy geocoder's constructor. ``${NAME}``
+                references to environment variables are expanded.
+                :data:`PROVIDER_DEFAULTS` applies beneath.
             instance: an already-constructed geopy geocoder to use instead of
                 building one from ``config``.
         """
         self._name = name
         self._instance = instance
-        self._service = (
-            type(instance).__name__ if instance is not None else _service_name(name)
-        )
         expanded: dict[str, Any] = expand_env(dict(config or {}))
+        chosen = expanded.pop("geocoder", None)
+        if instance is not None:
+            if chosen is not None:
+                raise ConfigError(
+                    f"{name!r}: 'geocoder' cannot be given alongside an instance"
+                )
+            self._service = type(instance).__name__
+        elif chosen is not None:
+            if not isinstance(chosen, str):
+                raise ConfigError(f"{name!r}: 'geocoder' must be a string")
+            try:
+                cls: type[GeopyGeocoder] = get_geocoder_for_service(chosen)
+            except geopy.exc.GeocoderNotFound:
+                raise ConfigError(
+                    f"{name!r}: unknown geocoder {chosen!r}; "
+                    "it must be the name of a geopy geocoder"
+                ) from None
+            self._service = cls.__name__
+        else:
+            self._service = _service_name(name)
         defaults = PROVIDER_DEFAULTS.get(self._service, {})
         blocks = {
             key: {**defaults.get(key, {}), **(expanded.pop(key, None) or {})}
@@ -200,25 +309,34 @@ class Geocoder:
                 f"unknown limits for {name!r}: {sorted(unknown)}; "
                 f"choose from {sorted(DEFAULT_LIMITS)}"
             )
+        self._cache_policy = _cache_block(
+            name, defaults.get("cache"), expanded.pop("cache", None)
+        )
         self._config = expanded
         self._limiter: RateLimiter | None = None
         self._limiter_lock = threading.Lock()
 
     @classmethod
     def from_instance(
-        cls, geocoder: GeopyGeocoder, config: Config | None = None
+        cls,
+        geocoder: GeopyGeocoder,
+        config: Config | None = None,
+        name: str | None = None,
     ) -> Geocoder:
         """Wraps an existing geopy geocoder instance, optionally with
-        ``geocode``, ``reverse`` and ``limits`` blocks in ``config``.
+        ``geocode``, ``reverse`` and ``limits`` blocks in ``config``, under
+        ``name`` (default: the geopy class name).
         """
         if not isinstance(geocoder, GeopyGeocoder):
             raise TypeError(
                 "expected a geopy.geocoders.base.Geocoder, "
                 f"got {type(geocoder).__name__}"
             )
-        return cls(type(geocoder).__name__, config, instance=geocoder)
+        return cls(name or type(geocoder).__name__, config, instance=geocoder)
 
     def __repr__(self) -> str:
+        if self._service != self._name:
+            return f"Geocoder({self._name!r}, service={self._service!r})"
         return f"Geocoder({self._name!r})"
 
     @property
@@ -227,20 +345,22 @@ class Geocoder:
         access from the name and configuration.
         """
         if self._instance is None:
-            cls = get_geocoder_for_service(self.name)
+            cls = get_geocoder_for_service(self.service)
             self._instance = cls(**self._config)
         return self._instance
 
     @property
     def name(self) -> str:
-        """The string name of the geocoder, as it appears in
-        :attr:`Candidate.provider <errorgeopy.Candidate.provider>`."""
+        """The provider's name, as it appears in
+        :attr:`Candidate.provider <errorgeopy.Candidate.provider>`: the
+        configuration key, or the geopy class name."""
         return self._name
 
     @property
     def service(self) -> str:
         """The geopy geocoder class name (for example ``"Nominatim"``), which
-        selects the provider defaults and the precision mapping."""
+        selects the provider defaults and the precision mapping. Several
+        providers in a pool may share a service under different names."""
         return self._service
 
     @property
@@ -268,6 +388,12 @@ class Geocoder:
         """The effective ``min_delay_seconds``, ``max_retries`` and
         ``error_wait_seconds``."""
         return self._limits
+
+    @property
+    def cache_policy(self) -> dict[str, Any]:
+        """The effective cache setting: ``policy`` (one of
+        :data:`CACHE_POLICIES`) and ``max_age`` (seconds, or None)."""
+        return self._cache_policy
 
     def _dispatch(self, method: str, query: Any, **kwargs: Any) -> Any:
         return getattr(self.geocoder, method)(query, **kwargs)
@@ -354,7 +480,8 @@ class GeocoderPool:
         Args:
             config: A dictionary representing configuration for a suite of
                 geocoders to be used for geocoding queries, keyed by geopy
-                geocoder name.
+                geocoder name, or by a name of your own for a block with a
+                ``geocoder`` field (see :class:`Geocoder`).
             geocoders: An iterable of ``geopy.geocoders.base.Geocoder``
                 instances (or :class:`Geocoder` wrappers) to use instead of
                 ``config``. If neither is given, :func:`default_geocoders` is
@@ -362,9 +489,12 @@ class GeocoderPool:
             skip_errors: whether a failing service is skipped with a warning
                 (default) or raises.
             cache: a :class:`~errorgeopy.Cache`, or the path of a SQLite
-                file to keep one in (created if missing), in which every
-                provider's answers are stored so that repeated queries send
-                no requests. None (the default) caches nothing.
+                file to keep one in (created if missing), in which
+                providers' answers are stored so that repeated queries send
+                no requests. What is kept of each provider's answers
+                follows its ``cache`` setting (see :class:`Geocoder` and
+                :data:`PROVIDER_DEFAULTS`). None (the default) caches
+                nothing.
 
         Notes:
             The structure of the configuration file (``GeocoderPool.fromfile``)
@@ -485,7 +615,16 @@ class GeocoderPool:
                 min_delay_seconds: 1.0
             GoogleV3:
               api_key: ${GOOGLE_API_KEY}
+            nominatim-local:
+              geocoder: Nominatim
+              domain: nominatim.example.internal
+              limits:
+                min_delay_seconds: 0
+            ArcGIS:
+              cache: full          # only with a licence to store results
 
+        A block whose key is not a geopy geocoder names one in its
+        ``geocoder`` field; the key is then the provider's name in results.
         Then you could use this classmethod as follows:
 
             >>> from errorgeopy.geocoders import GeocoderPool
@@ -520,17 +659,18 @@ class GeocoderPool:
         cache if possible, otherwise from the service (and into the cache,
         unless the service failed)."""
         kwargs = {**getattr(g, f"{method}_kwargs"), **extra_kwargs}
+        policy = g.cache_policy["policy"]
         key = None
-        if self._cache is not None:
-            key = Cache.key(g.service, g.config, method, kwargs, query)
-            cached = self._cache.get(key)
+        if self._cache is not None and policy != "off":
+            key = Cache.key(g.name, g.config, method, kwargs, query, policy)
+            cached = self._cache.get(key, g.cache_policy["max_age"])
             if cached is not None:
                 return self._wrap(g, cached)
         results = g.call(method, query, kwargs, self._skip_errors)
         if results is None:
             return []
         if key is not None and self._cache is not None:
-            self._cache.put(key, results)
+            self._cache.put(key, results, point_only=policy == "point")
         return self._wrap(g, results)
 
     @staticmethod

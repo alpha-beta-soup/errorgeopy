@@ -25,6 +25,14 @@ errorgeopy.candidate
     :undoc-members:
     :show-inheritance:
 
+errorgeopy.components
+---------------------
+
+.. automodule:: errorgeopy.components
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 errorgeopy.precision
 --------------------
 

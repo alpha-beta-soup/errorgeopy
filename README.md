@@ -22,7 +22,10 @@ uncertain, spatial result rather than a single point.
 
 Reverse geocoding is also supported, returning a `ReverseGeocode`: the set of
 candidate addresses, with fuzzy de-duplication, extraction of the candidates
-that best match an expected string, and the longest common substring.
+that best match an expected string, a consensus address, agreement on each
+component of the address, and how far
+each provider's answer lies from the point that was asked about. The
+geometry of a forward result is available for a reverse result too.
 
 All hull, circle and cluster computation happens in a local azimuthal
 equidistant projection centred on the candidates, so distances are in metres,
@@ -55,6 +58,7 @@ for candidate in result:  # one Candidate per answer per provider
     candidate.point  # geopy Point; .location is the whole geopy result
     candidate.rank  # 0 for a provider's first choice
     candidate.precision  # Precision.POINT, STREET, LOCALITY, ...
+    candidate.components  # {"house_number": ..., "street": ..., "locality": ..., "city": ..., "region": ..., "postcode": ..., "country": ...}
 
 result.providers  # the providers that answered at all
 result.multipoint  # shapely MultiPoint of every answer (WGS84)
@@ -66,6 +70,8 @@ result.convex_hull  # polygon of disagreement
 result.concave_hull(0.3)  # tighter polygon of disagreement
 result.centroid  # geometric centre of all answers
 result.medoid  # the Candidate nearest that centre
+result.component_agreement()  # {"street": 1.0, "locality": 0.67, ...}: share agreeing on each part of the address
+result.agreed_components  # {"street": "High Street", "city": "Lower Hutt", ...}: the parts every answer agrees on
 
 for cluster in result.clusters():  # DBSCAN, 1 km neighbourhood, largest first
     cluster.providers  # which providers agree
@@ -91,7 +97,19 @@ result = pool.reverse((-41.2296258, 174.8828724))
 result.addresses  # every provider's answer
 result.dedupe(threshold=95)  # fuzzily de-duplicated
 result.extract("Aurora Street, Petone")  # best (Candidate, score) pairs
-result.longest_common_substring()
+result.consensus  # the Candidate whose address is most like all the others
+result.similarities  # how alike each answer is to the consensus, 0 to 1
+result.similarity()  # mean pairwise similarity of the addresses, 0 to 1
+result.agreed_components  # the parts of the address every answer agrees on
+result.component_agreement()  # ... and the share agreeing on each part
+result.common_tokens()  # words every answer contains: a fallback for providers without components
+result.displacements  # metres from the point asked about to each answer
+result.nearest  # the Candidate that moved least
+(
+    result.medoid,
+    result.mbc_radius,
+    result.clusters(),
+)  # the geometry of Geocode, over the matched features
 ```
 
 ### Composing views
@@ -176,11 +194,28 @@ for result in tqdm(pool.geocode_many(addresses), total=len(addresses)):
 ```
 
 The `cache` argument names a SQLite file (or an `errorgeopy.Cache`) in which
-every provider's answers are kept, keyed by provider, configuration, method,
+providers' answers are kept, keyed by provider, configuration, method,
 arguments and query, so re-running a batch, or geocoding the same address
 again next week, sends no requests. "No match" is cached; failures are not.
 `Cache(path, max_age=...)` expires old entries, since providers' answers do
 change over time.
+
+Providers differ in what they let you keep. A `cache` setting per provider
+says what the cache may store of its answers: `full` (the default), `point`
+(coordinates only, so a cached candidate has no address, precision or
+components) or `off`. The defaults follow the providers' published terms:
+ArcGIS forbids storing results unless the request pays for storage, so it is
+`off`; Google allows coordinates for 30 days, so it is `point` with a
+`max_age`; Nominatim asks that results be cached. Check the terms of each
+provider you use before keeping a cache on disk, and override the default
+when your licence differs:
+
+```yaml
+ArcGIS:
+  cache: full                 # with a licence to store results
+GoogleV3:
+  cache: {policy: point, max_age: 604800}
+```
 
 ### Rate limits and retries
 
@@ -202,6 +237,12 @@ else goes to the geocoder's constructor. Values may
 refer to environment variables as `${NAME}` or `${NAME:-default}`, so API keys
 can stay out of the file.
 
+A key of your own with a `geocoder` field names a second instance of the same
+software, such as a self-hosted Nominatim or Pelias next to the public one.
+The key is then the provider's name in every result, so `providers`,
+`by_provider()` and `Cluster.providers` tell the two apart, while the
+provider defaults and precision mapping still follow the geopy class.
+
 ```yaml
 # config.yml
 Nominatim:
@@ -218,6 +259,11 @@ GoogleV3:
   api_key: ${GOOGLE_API_KEY}
   limits:
     max_retries: 5
+nominatim-local:
+  geocoder: Nominatim
+  domain: nominatim.example.internal
+  limits:
+    min_delay_seconds: 0
 ```
 
 ```python
@@ -225,8 +271,17 @@ pool = GeocoderPool.fromfile("config.yml")  # YAML or JSON
 pool = GeocoderPool({"Nominatim": {"user_agent": "my-application"}})
 
 from geopy.geocoders import Nominatim, Photon
+from errorgeopy import Geocoder
 
 pool = GeocoderPool(geocoders=[Nominatim(user_agent="my-application"), Photon()])
+
+local = Nominatim(domain="nominatim.example.internal", user_agent="my-application")
+pool = GeocoderPool(
+    geocoders=[
+        Nominatim(user_agent="my-application"),
+        Geocoder.from_instance(local, name="nominatim-local"),
+    ]
+)
 ```
 
 A reference to an unset variable with no default raises `ConfigError` when the
