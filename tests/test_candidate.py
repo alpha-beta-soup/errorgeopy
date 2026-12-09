@@ -65,6 +65,7 @@ def test_candidate_geojson():
         "rank": 1,
         "address": "a",
         "precision": "unknown",
+        "confidence": None,
     }
     assert c.feature(cluster=3)["properties"]["cluster"] == 3
     json.dumps(feature)

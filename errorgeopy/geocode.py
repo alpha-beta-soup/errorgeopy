@@ -90,6 +90,13 @@ class Cluster(Generic[C]):
         return max(self.members.precisions)
 
     @property
+    def confidence(self) -> float | None:
+        """The best match confidence among the members, or None if no
+        member's provider reports one."""
+        reported = [c for c in self.members.confidences if c is not None]
+        return max(reported) if reported else None
+
+    @property
     def centroid(self) -> Point:
         """The geometric centre of the members, in WGS84."""
         centroid = self.members.centroid

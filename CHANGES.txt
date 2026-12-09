@@ -1,4 +1,9 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - Match confidence. Candidate.confidence is the provider's own match
+    score normalised to 0..1 (ArcGIS, Pelias, Geocode.earth, HERE, Mapbox,
+    Geocodio, OpenCage), None for providers without one; confidences,
+    confident(threshold), Cluster.confidence, register_confidence(); in
+    GeoJSON properties.
   - Cache policies. A `cache` setting per provider (full, point or off,
     with an optional max_age) says what the Cache may keep of its
     answers, defaulting from the providers' terms: ArcGIS off, GoogleV3

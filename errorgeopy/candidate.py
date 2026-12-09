@@ -38,6 +38,7 @@ from errorgeopy.components import (
     components_of,
     empty_components,
 )
+from errorgeopy.confidence import confidence_of
 from errorgeopy.precision import Precision, precision_of
 
 if TYPE_CHECKING:
@@ -65,6 +66,10 @@ class Candidate:
             a dictionary with every key of
             :data:`~errorgeopy.COMPONENTS` and None where the provider gave
             nothing. Filled in from the raw response like ``precision``.
+        confidence: how sure the provider says it is of the match, from 0
+            to 1, or None for providers that report no such score (see
+            :mod:`errorgeopy.confidence`). Distinct from ``precision``:
+            a provider can be certain of the suburb and unsure of the house.
     """
 
     location: GeopyLocation
@@ -72,6 +77,7 @@ class Candidate:
     rank: int = 0
     precision: Precision = Precision.UNKNOWN
     components: Components = field(default_factory=empty_components)
+    confidence: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.location, GeopyLocation):
@@ -87,6 +93,12 @@ class Candidate:
             raise TypeError("Candidate.precision must be a Precision")
         if not isinstance(self.components, dict):
             raise TypeError("Candidate.components must be a dict")
+        if self.confidence is not None and (
+            isinstance(self.confidence, bool)
+            or not isinstance(self.confidence, (int, float))
+            or not 0 <= self.confidence <= 1
+        ):
+            raise TypeError("Candidate.confidence must be between 0 and 1, or None")
         unknown = set(self.components) - set(COMPONENTS)
         if unknown:
             raise TypeError(f"unknown address components: {sorted(unknown)}")
@@ -101,14 +113,20 @@ class Candidate:
         rank: int = 0,
         service: str | None = None,
     ) -> Candidate:
-        """A candidate whose precision and address components are read
-        from the location's raw response by the mappings registered for
-        ``service``, the name of the geopy geocoder class that produced it
-        (defaults to ``provider``).
+        """A candidate whose precision, address components and match
+        confidence are read from the location's raw response by the
+        mappings registered for ``service``, the name of the geopy geocoder
+        class that produced it (defaults to ``provider``).
         """
-        precision = precision_of(service or provider, location.raw)
-        components = components_of(service or provider, location.raw)
-        return cls(location, provider, rank, precision, components)
+        key = service or provider
+        return cls(
+            location,
+            provider,
+            rank,
+            precision_of(key, location.raw),
+            components_of(key, location.raw),
+            confidence_of(key, location.raw),
+        )
 
     def __str__(self) -> str:
         return self.address
@@ -122,6 +140,7 @@ class Candidate:
                 self.provider,
                 self.rank,
                 self.precision,
+                self.confidence,
             )
         )
 
@@ -152,13 +171,14 @@ class Candidate:
     @property
     def properties(self) -> dict[str, Any]:
         """The non-spatial attributes of the candidate, as used in GeoJSON
-        output: ``provider``, ``rank``, ``address`` and ``precision`` (as a
-        lower-case name, for example ``"street"``)."""
+        output: ``provider``, ``rank``, ``address``, ``precision`` (as a
+        lower-case name, for example ``"street"``) and ``confidence``."""
         return {
             "provider": self.provider,
             "rank": self.rank,
             "address": self.address,
             "precision": str(self.precision),
+            "confidence": self.confidence,
         }
 
     def feature(self, **extra: Any) -> dict[str, Any]:
@@ -305,6 +325,28 @@ class CandidateCollection:
             result.at_least(Precision.STREET).mbc_radius
         """
         return self._new(c for c in self._candidates if c.precision >= precision)
+
+    @property
+    def confidences(self) -> list[float | None]:
+        """The match confidence of each candidate, 0 to 1, or None where
+        the provider reports none."""
+        return [c.confidence for c in self._candidates]
+
+    def confident(self: C, threshold: float = 0.5) -> C:
+        """The candidates whose provider reports a match confidence of at
+        least ``threshold``, as a collection of the same type. Candidates
+        from providers that report no confidence are excluded, so combine
+        with :meth:`by_provider` or :meth:`at_least` with that in mind.
+
+            result.confident(0.9).first_choices()
+        """
+        if not 0 <= threshold <= 1:
+            raise ValueError("threshold must be between 0 and 1")
+        return self._new(
+            c
+            for c in self._candidates
+            if c.confidence is not None and c.confidence >= threshold
+        )
 
     # ------------------------------------------------------------------ #
     # GeoJSON

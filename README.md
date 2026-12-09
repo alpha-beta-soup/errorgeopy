@@ -78,6 +78,7 @@ for candidate in result:  # one Candidate per answer per provider
     candidate.point  # geopy Point; .location is the whole geopy result
     candidate.rank  # 0 for a provider's first choice
     candidate.precision  # Precision.POINT, STREET, LOCALITY, ...
+    candidate.confidence  # the provider's match score, 0 to 1, or None if it reports none
     candidate.components  # {"house_number": ..., "street": ..., "locality": ..., "city": ..., "region": ..., "postcode": ..., "country": ...}
 
 result.providers  # the providers that answered at all
@@ -96,6 +97,7 @@ result.agreed_components  # {"street": "High Street", "city": "Lower Hutt", ...}
 for cluster in result.clusters():  # DBSCAN, 1 km neighbourhood, largest first
     cluster.providers  # which providers agree
     cluster.precision  # the best precision among them
+    cluster.confidence  # the best match confidence among them
     cluster.medoid  # a representative answer for the cluster
     cluster.members.multipoint  # each cluster is itself a Geocode
 
@@ -105,7 +107,8 @@ result.clusters("hierarchical", distance=2000)  # complete linkage, 2 km
 result.clusters("hierarchical", n_clusters=2)
 result.clusters().labels  # one label per answer
 
-result.to_geojson()  # FeatureCollection: provider, rank, address, precision
+result.confident(0.9)  # only candidates whose provider is at least 90% sure
+result.to_geojson()  # FeatureCollection: provider, rank, address, precision, confidence
 result.clusters().to_geojson()  # ... plus a cluster label per feature
 ```
 
@@ -182,6 +185,20 @@ Geocodio follow their documentation. Anything else is `UNKNOWN`, and
 `register_precision(name, func)` adds your own. ArcGIS only reports its
 `Addr_type` when asked, so the pool requests it unless you set `out_fields`
 yourself.
+
+### Match confidence
+
+Precision says how finely a place was located; confidence says how sure the
+provider is that it is the right place. The two are independent: a provider
+can be certain of the suburb and unsure of the house. `candidate.confidence`
+is the provider's own match score normalised to 0 to 1, or None for
+providers that report none, and `result.confident(threshold)` keeps only the
+candidates at or above a score. ArcGIS (`score`), Pelias and Geocode.earth
+(`confidence`), HERE (`queryScore`), Mapbox (`relevance`), Geocodio
+(`accuracy`) and OpenCage (`confidence`, 1 to 10) are mapped; Nominatim's
+`importance` is prominence rather than confidence and is deliberately not,
+and Google reports only a partial-match flag. `register_confidence(name,
+func)` adds your own.
 
 ### Agreement
 

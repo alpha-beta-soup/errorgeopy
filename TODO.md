@@ -8,14 +8,10 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [ ] **Export helpers.** `to_geodataframe()` behind an optional geopandas
       extra; an optional map helper (folium or lonboard) for eyeballing a result.
       (`to_geojson()` exists.)
-- [ ] **Match confidence.** Separate from precision: a 0-1 score for the
-      providers that report a true match confidence (ArcGIS score, OpenCage
-      confidence, Pelias confidence, HERE queryScore). Nominatim's importance
-      is prominence, not confidence, and should stay out.
-- [ ] **Precision mappings against live services.** Pelias, Geocode.earth,
-      OpenCage, HERE, MapBox and Geocodio are mapped from documentation only;
-      record real responses when keys are available and add them to
-      tests/test_precision.py.
+- [ ] **Precision, component and confidence mappings against live
+      services.** Pelias, Geocode.earth, OpenCage, HERE, MapBox and Geocodio
+      are mapped from documentation only; record real responses when keys are
+      available and add them to the tests.
 - [ ] **Per-provider concurrency.** A `limits.concurrency` setting for
       providers that allow parallel requests, so bulk runs are not limited to
       one in-flight request per provider.
@@ -52,6 +48,8 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [x] Match precision: `Precision` scale, `Candidate.precision`, `at_least()`,
       `Cluster.precision`, `register_precision()`; ArcGIS asked for `Addr_type`.
 - [x] Agreement score: `Geocode.agreement(distance)` and `medoid_distances`.
+- [x] Match confidence: `Candidate.confidence`, `confident()`, per-service
+      mappings for the providers that report a score.
 - [x] Per-provider cache policies (full, point, off) from providers' terms.
 - [x] Address components with per-component agreement; geometry shared by
       `Geocode` and `ReverseGeocode`; reverse consensus, similarity and

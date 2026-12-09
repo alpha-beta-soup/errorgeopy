@@ -33,6 +33,14 @@ errorgeopy.components
     :undoc-members:
     :show-inheritance:
 
+errorgeopy.confidence
+---------------------
+
+.. automodule:: errorgeopy.confidence
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 errorgeopy.precision
 --------------------
 

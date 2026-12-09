@@ -15,6 +15,7 @@ from errorgeopy.components import (  # noqa: E402
     components_of,
     register_components,
 )
+from errorgeopy.confidence import confidence_of, register_confidence  # noqa: E402
 from errorgeopy.geocode import (  # noqa: E402
     Cluster,
     ClusterMethod,
@@ -41,6 +42,7 @@ __all__ = [
     "Cache",
     "Candidate",
     "components_of",
+    "confidence_of",
     "CandidateCollection",
     "CACHE_POLICIES",
     "COMPONENTS",
@@ -57,5 +59,6 @@ __all__ = [
     "expand_env",
     "precision_of",
     "register_components",
+    "register_confidence",
     "register_precision",
 ]
