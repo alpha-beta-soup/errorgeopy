@@ -1,4 +1,7 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - The hierarchical clustering tree as numbers: merge_distances(),
+    natural_distance(), join_distances() and linkage() on collections;
+    clusters("hierarchical") with no distance cuts at the natural one.
   - Match confidence. Candidate.confidence is the provider's own match
     score normalised to 0..1 (ArcGIS, Pelias, Geocode.earth, HERE, Mapbox,
     Geocodio, OpenCage), None for providers without one; confidences,

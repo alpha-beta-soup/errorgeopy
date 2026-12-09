@@ -105,7 +105,14 @@ result.clusters(epsilon=500)  # DBSCAN, 500 m
 result.clusters("dbscan", min_samples=2).noise  # lone answers
 result.clusters("hierarchical", distance=2000)  # complete linkage, 2 km
 result.clusters("hierarchical", n_clusters=2)
+result.clusters("hierarchical")  # cut at the natural distance (below)
 result.clusters().labels  # one label per answer
+
+# The tree behind hierarchical clustering, as numbers rather than a picture
+result.merge_distances()  # [3.1, 452.0, 4210.7, ...]: the scales at which answers group, metres
+result.natural_distance()  # the middle of the largest gap between those merge distances
+result.join_distances()  # {("Nominatim", "Photon"): 3.1, ...}: when each pair of providers first agrees
+result.linkage()  # the scipy linkage matrix, for a dendrogram or your own cut
 
 result.confident(0.9)  # only candidates whose provider is at least 90% sure
 result.to_geojson()  # FeatureCollection: provider, rank, address, precision, confidence

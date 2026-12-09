@@ -123,12 +123,24 @@ def _resolve_method(method: ClusterMethod, kwargs: dict[str, Any]) -> ClusterFun
         _reject_unknown(kwargs, "dbscan")
         return lambda X: _clustering.dbscan_labels(X, eps, min_samples)
     if method == "hierarchical":
+        # No distance and no n_clusters: cut at the collection's natural
+        # distance (see CandidateCollection.natural_distance), or 1 km when
+        # there are too few candidates for one.
         link = kwargs.pop("linkage", "complete")
         distance = kwargs.pop("distance", None)
         n_clusters = kwargs.pop("n_clusters", None)
-        if distance is None and n_clusters is None:
-            distance = 1000.0
         _reject_unknown(kwargs, "hierarchical")
+        if distance is None and n_clusters is None:
+
+            def natural(X: _clustering.Points) -> _clustering.Labels:
+                cut = None
+                if len(X) > 2:
+                    cut = _clustering.natural_cut(_clustering.linkage_matrix(X, link))
+                return _clustering.hierarchical_labels(
+                    X, method=link, distance=1000.0 if cut is None else cut
+                )
+
+            return natural
         return lambda X: _clustering.hierarchical_labels(
             X, method=link, distance=distance, n_clusters=n_clusters
         )

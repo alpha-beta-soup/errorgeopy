@@ -19,9 +19,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
       from providers' structured responses; parse the address string with
       libpostal (pypostal) for providers that return only a string, behind an
       optional extra.
-- [ ] **Dendrogram.** `_clustering.linkage_matrix` already exists; expose a
-      `LocationClusters.dendrogram()` (scipy) and document hierarchical
-      clustering as the recommended method for tiny point sets.
 - [ ] **Async pool.** `AsyncGeocoderPool` using geopy's asyncio adapters.
 - [ ] **CLI.** `errorgeopy "address" --config config.yml --geojson`, and a CSV
       in / GeoJSON out mode once bulk geocoding exists.
@@ -48,6 +45,8 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [x] Match precision: `Precision` scale, `Candidate.precision`, `at_least()`,
       `Cluster.precision`, `register_precision()`; ArcGIS asked for `Addr_type`.
 - [x] Agreement score: `Geocode.agreement(distance)` and `medoid_distances`.
+- [x] Hierarchical tree as numbers: `merge_distances()`, `natural_distance()`,
+      `join_distances()`, `linkage()`; no dendrogram drawing by choice.
 - [x] Match confidence: `Candidate.confidence`, `confident()`, per-service
       mappings for the providers that report a score.
 - [x] Per-provider cache policies (full, point, off) from providers' terms.

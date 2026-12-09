@@ -30,7 +30,7 @@ from numpy.typing import NDArray
 from shapely.geometry import MultiPoint, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
-from errorgeopy import _utils
+from errorgeopy import _clustering, _utils
 from errorgeopy._utils import CoordinateTransform
 from errorgeopy.components import (
     COMPONENTS,
@@ -42,6 +42,7 @@ from errorgeopy.confidence import confidence_of
 from errorgeopy.precision import Precision, precision_of
 
 if TYPE_CHECKING:
+    from errorgeopy._clustering import LinkageMethod
     from errorgeopy.geocode import ClusterMethod, GeocodeClusters
 
 
@@ -565,11 +566,97 @@ class CandidateCollection:
                 metres. For ``"dbscan"``: ``epsilon`` (default 1000) and
                 ``min_samples`` (default 1). For ``"hierarchical"``:
                 ``linkage`` (default ``"complete"``) and either ``distance``
-                (default 1000) or ``n_clusters``.
+                or ``n_clusters``; with neither, the tree is cut at
+                :meth:`natural_distance` (1 km with fewer than three
+                candidates).
         """
         from errorgeopy.geocode import GeocodeClusters
 
         return GeocodeClusters(self, method=method, **kwargs)
+
+    # ------------------------------------------------------------------ #
+    # Hierarchical structure: the tree behind "hierarchical" clustering,
+    # read as numbers rather than cut at one distance
+    # ------------------------------------------------------------------ #
+
+    def linkage(self, method: LinkageMethod = "complete") -> NDArray[np.float64]:
+        """The scipy linkage matrix of the candidates' points, computed in
+        the local projection so that merge heights (the third column) are
+        in metres; see :func:`scipy.cluster.hierarchy.linkage`. This is the
+        tree that ``clusters("hierarchical")`` cuts, and what a dendrogram
+        would draw. Needs at least two candidates.
+
+        ``"complete"`` linkage (the default) merges two groups at the
+        distance between their furthest members, so the height of a group
+        is its diameter: the distance within which all of its members
+        agree. ``"single"`` merges at the nearest members and chains.
+        """
+        key = f"linkage:{method}"
+        if key not in self._cache:
+            self._cache[key] = _clustering.linkage_matrix(self._projected_xy(), method)
+        Z: NDArray[np.float64] = self._cache[key]
+        return Z
+
+    def merge_distances(self, linkage: LinkageMethod = "complete") -> list[float]:
+        """The distances, in metres and ascending, at which groups of
+        candidates merged into one: one for each merge, so one fewer than
+        the number of candidates, and empty with fewer than two. Each is a
+        scale at which the disagreement has structure, and the complete
+        set of distances at which ``clusters("hierarchical", distance=...)``
+        changes its answer. Read directly: ``[3, 450, 4200]`` says two
+        answers agree to 3 m, a third is within 450 m of both, and the last
+        is 4.2 km from the rest.
+        """
+        if len(self._candidates) < 2:
+            return []
+        return [float(h) for h in _clustering.merge_heights(self.linkage(linkage))]
+
+    def natural_distance(self, linkage: LinkageMethod = "complete") -> float | None:
+        """A distance, in metres, at which to cut the tree: the middle of
+        the largest gap between consecutive :meth:`merge_distances`, where
+        the structure of the disagreement changes most. Any distance within
+        that gap gives the same clusters. A heuristic, and one that tends to
+        favour few clusters under complete linkage, since merge heights grow
+        with group diameters; look at the merge distances themselves before
+        trusting it. None with fewer than three candidates.
+        """
+        if len(self._candidates) < 3:
+            return None
+        return _clustering.natural_cut(self.linkage(linkage))
+
+    def join_distances(
+        self, linkage: LinkageMethod = "complete"
+    ) -> dict[tuple[str, str], float]:
+        """The distance, in metres, at which each pair of providers first
+        shares a cluster: for two providers, the lowest merge height joining
+        any answer of one with any answer of the other (their cophenetic
+        distance). Keyed by the pair of provider names, in the order the
+        providers first appear; empty with fewer than two providers.
+
+        This is the dendrogram as numbers: ``{("Nominatim", "Photon"): 3,
+        ("ArcGIS", "Nominatim"): 820}`` says the first two agree to 3 m
+        and ArcGIS joins them at 820 m. On :meth:`first_choices` it is one
+        number per pair of providers.
+        """
+        providers = self.providers
+        if len(providers) < 2 or len(self._candidates) < 2:
+            return {}
+        order = {name: i for i, name in enumerate(providers)}
+        names = [c.provider for c in self._candidates]
+        matrix = _clustering.cophenetic_matrix(self.linkage(linkage), len(names))
+        joins: dict[tuple[str, str], float] = {}
+        for i, a in enumerate(names):
+            for j in range(i + 1, len(names)):
+                b = names[j]
+                if a == b:
+                    continue
+                pair = (a, b) if order[a] < order[b] else (b, a)
+                height = float(matrix[i, j])
+                if pair not in joins or height < joins[pair]:
+                    joins[pair] = height
+        return dict(
+            sorted(joins.items(), key=lambda kv: (order[kv[0][0]], order[kv[0][1]]))
+        )
 
     # ------------------------------------------------------------------ #
     # Address components

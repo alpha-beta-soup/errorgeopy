@@ -13,7 +13,7 @@ from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.cluster.hierarchy import fcluster, linkage
+from scipy.cluster.hierarchy import cophenet, fcluster, linkage
 from scipy.spatial import cKDTree
 
 Labels = NDArray[np.int64]
@@ -85,6 +85,36 @@ def linkage_matrix(X: Points, method: LinkageMethod = "complete") -> Points:
     if len(X) < 2:
         raise ValueError("need at least two points to build a linkage")
     return np.asarray(linkage(X, method=method), dtype=np.float64)
+
+
+def merge_heights(Z: Points) -> Points:
+    """The distances at which the merges in linkage matrix ``Z`` happened,
+    ascending: one per merge, ``n - 1`` for ``n`` points."""
+    return np.asarray(Z[:, 2], dtype=np.float64)
+
+
+def natural_cut(Z: Points) -> float | None:
+    """A cut distance for linkage matrix ``Z`` in the middle of the largest
+    gap between consecutive merge heights, where the structure changes most
+    between one merge and the next. Cutting anywhere inside that gap gives
+    the same clusters. None when there are fewer than two merges (fewer
+    than three points), since one merge leaves no gap to compare.
+    """
+    heights = merge_heights(Z)
+    if len(heights) < 2:
+        return None
+    gaps = np.diff(heights)
+    i = int(np.argmax(gaps))
+    return float((heights[i] + heights[i + 1]) / 2)
+
+
+def cophenetic_matrix(Z: Points, n: int) -> Points:
+    """The ``(n, n)`` matrix of cophenetic distances for linkage matrix
+    ``Z``: the height at which each pair of points first shares a cluster.
+    Zero on the diagonal."""
+    from scipy.spatial.distance import squareform
+
+    return np.asarray(squareform(cophenet(Z)), dtype=np.float64).reshape(n, n)
 
 
 def hierarchical_labels(
