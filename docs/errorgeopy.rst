@@ -9,6 +9,12 @@ errorgeopy.geocoders
     :undoc-members:
     :show-inheritance:
 
+errorgeopy.cli
+--------------
+
+.. automodule:: errorgeopy.cli
+    :members: main, FORMATS
+
 errorgeopy.cache
 ----------------
 

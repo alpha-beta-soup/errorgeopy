@@ -1,4 +1,7 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - A command line: `errorgeopy geocode` and `errorgeopy reverse`, queries
+    from arguments, a CSV file or standard input, out as text, GeoJSON, CSV
+    per candidate or a summary per query, with the same views as Python.
   - The hierarchical clustering tree as numbers: merge_distances(),
     natural_distance(), join_distances() and linkage() on collections;
     clusters("hierarchical") with no distance cuts at the natural one.

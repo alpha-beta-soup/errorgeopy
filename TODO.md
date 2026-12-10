@@ -20,8 +20,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
       libpostal (pypostal) for providers that return only a string, behind an
       optional extra.
 - [ ] **Async pool.** `AsyncGeocoderPool` using geopy's asyncio adapters.
-- [ ] **CLI.** `errorgeopy "address" --config config.yml --geojson`, and a CSV
-      in / GeoJSON out mode once bulk geocoding exists.
 
 ## Housekeeping
 
@@ -45,6 +43,7 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [x] Match precision: `Precision` scale, `Candidate.precision`, `at_least()`,
       `Cluster.precision`, `register_precision()`; ArcGIS asked for `Addr_type`.
 - [x] Agreement score: `Geocode.agreement(distance)` and `medoid_distances`.
+- [x] CLI: `errorgeopy geocode` and `errorgeopy reverse` (errorgeopy/cli.py).
 - [x] Hierarchical tree as numbers: `merge_distances()`, `natural_distance()`,
       `join_distances()`, `linkage()`; no dendrogram drawing by choice.
 - [x] Match confidence: `Candidate.confidence`, `confident()`, per-service

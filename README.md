@@ -261,6 +261,29 @@ GoogleV3:
   cache: {policy: point, max_age: 604800}
 ```
 
+### Command line
+
+The same from the shell. `errorgeopy geocode` and `errorgeopy reverse` take
+queries on the command line or from a CSV file, run them through the pool
+in order, and write text to read, GeoJSON (every candidate as a Feature
+with its query and cluster label), CSV (one row per candidate) or a summary
+(one CSV row per query: candidates, providers, agreement, bounding radius,
+clusters, natural cut distance, medoid). `--first`, `--at-least` and
+`--confident` narrow the candidates as the Python views do.
+
+```sh
+errorgeopy geocode "High Street, Lower Hutt"
+errorgeopy geocode --config config.yml --cache geocodes.sqlite \
+    --input addresses.csv --column address --format geojson > out.geojson
+errorgeopy geocode --input addresses.csv --format summary --confident 0.9
+errorgeopy reverse -- -41.2296,174.8829          # -- because of the minus sign
+errorgeopy reverse --input points.csv --columns lat,lon --format csv
+errorgeopy geocode --help
+```
+
+Providers that fail are skipped with a warning on standard error, or stop
+the run with `--fail`. `python -m errorgeopy` runs the same command.
+
 ### Rate limits and retries
 
 Every provider's calls pass through geopy's `RateLimiter`. A `limits` block

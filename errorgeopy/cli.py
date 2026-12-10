@@ -1,0 +1,601 @@
+"""The ``errorgeopy`` command: forward and reverse geocoding across providers
+from the shell, one query or a CSV of them, out as text, GeoJSON or CSV.
+
+::
+
+    errorgeopy geocode "High Street, Lower Hutt"
+    errorgeopy geocode --config config.yml --format geojson "..." > out.geojson
+    errorgeopy geocode --input addresses.csv --column address --format csv
+    errorgeopy reverse -- -41.2296,174.8829
+    errorgeopy reverse --input points.csv --format summary
+
+``python -m errorgeopy`` runs the same command.
+
+.. moduleauthor Richard Law <richard.m.law@gmail.com>
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+import warnings
+from collections.abc import Iterable, Iterator, Sequence
+from typing import IO, Any, Callable
+
+from geopy.point import Point as GeopyPoint
+
+from errorgeopy import __version__
+from errorgeopy.candidate import Candidate, CandidateCollection
+from errorgeopy.geocode import Geocode
+from errorgeopy.geocoders import ConfigError, GeocoderPool
+from errorgeopy.precision import Precision
+from errorgeopy.reverse import ReverseGeocode
+
+FORMATS = ("text", "geojson", "csv", "summary")
+"""Output formats: ``text`` for reading, ``geojson`` (one FeatureCollection
+of every candidate, with its query as a property), ``csv`` (one row per
+candidate) and ``summary`` (one CSV row per query)."""
+
+CANDIDATE_COLUMNS = (
+    "query",
+    "provider",
+    "rank",
+    "latitude",
+    "longitude",
+    "address",
+    "precision",
+    "confidence",
+    "medoid_distance",
+    "cluster",
+)
+REVERSE_CANDIDATE_COLUMNS = (
+    "query",
+    "provider",
+    "rank",
+    "latitude",
+    "longitude",
+    "address",
+    "precision",
+    "confidence",
+    "displacement",
+    "similarity",
+)
+SUMMARY_COLUMNS = (
+    "query",
+    "candidates",
+    "providers",
+    "agreement",
+    "mbc_radius",
+    "clusters",
+    "natural_distance",
+    "medoid_provider",
+    "medoid_latitude",
+    "medoid_longitude",
+    "medoid_address",
+)
+REVERSE_SUMMARY_COLUMNS = (
+    "query",
+    "candidates",
+    "providers",
+    "similarity",
+    "mbc_radius",
+    "nearest_provider",
+    "nearest_displacement",
+    "consensus_provider",
+    "consensus_address",
+)
+
+
+# --------------------------------------------------------------------------- #
+# Argument parsing
+# --------------------------------------------------------------------------- #
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="errorgeopy",
+        description="Geocode with several providers at once and measure how "
+        "much they disagree.",
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"errorgeopy {__version__}"
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    def common(sub: argparse.ArgumentParser, what: str) -> None:
+        sub.add_argument(
+            "queries",
+            nargs="*",
+            metavar="QUERY",
+            help=f"{what}; omit to read them from --input",
+        )
+        sub.add_argument(
+            "-i",
+            "--input",
+            metavar="FILE",
+            help="a CSV file of queries (or - for one query per line on standard "
+            "input); results come out in the same order",
+        )
+        sub.add_argument(
+            "-c",
+            "--config",
+            metavar="FILE",
+            help="provider configuration, YAML or JSON (see the README); without "
+            "it, the free providers that need no key",
+        )
+        sub.add_argument(
+            "--cache",
+            metavar="FILE",
+            help="a SQLite file in which to keep providers' answers, so repeated "
+            "queries send no requests",
+        )
+        sub.add_argument(
+            "-f",
+            "--format",
+            choices=FORMATS,
+            default="text",
+            help="text (default): readable; geojson: every candidate as a "
+            "Feature; csv: one row per candidate; summary: one row per query",
+        )
+        sub.add_argument(
+            "--first",
+            action="store_true",
+            help="keep only each provider's first choice",
+        )
+        sub.add_argument(
+            "--at-least",
+            metavar="PRECISION",
+            type=_precision,
+            help="keep only candidates located at least this precisely: "
+            + ", ".join(p.name.lower() for p in Precision),
+        )
+        sub.add_argument(
+            "--confident",
+            metavar="SCORE",
+            type=float,
+            help="keep only candidates whose provider reports a match confidence "
+            "of at least SCORE (0 to 1); providers reporting none are dropped",
+        )
+        sub.add_argument(
+            "--distance",
+            metavar="METRES",
+            type=float,
+            default=1000.0,
+            help="agreement distance: the share of candidates within this far of "
+            "the medoid (default 1000)",
+        )
+        sub.add_argument(
+            "--indent",
+            type=int,
+            metavar="N",
+            help="indent GeoJSON output by N spaces",
+        )
+        sub.add_argument(
+            "--fail",
+            action="store_true",
+            help="stop with an error when a provider fails, instead of skipping "
+            "it with a warning",
+        )
+        sub.add_argument(
+            "-q",
+            "--quiet",
+            action="store_true",
+            help="no progress or warnings on standard error",
+        )
+
+    geocode = subparsers.add_parser(
+        "geocode", help="find places for addresses", description="Forward geocoding."
+    )
+    common(geocode, "addresses to find")
+    geocode.add_argument(
+        "--column",
+        metavar="NAME",
+        default="address",
+        help="the column of --input holding the address (default: address, or "
+        "the first column if there is no header by that name)",
+    )
+    geocode.add_argument(
+        "--epsilon",
+        metavar="METRES",
+        type=float,
+        default=1000.0,
+        help="DBSCAN neighbourhood for the cluster labels (default 1000)",
+    )
+
+    reverse = subparsers.add_parser(
+        "reverse",
+        help="find addresses for points",
+        description="Reverse geocoding. Points are LAT,LON; put -- before a "
+        "point that starts with a minus sign.",
+    )
+    common(reverse, "points to find addresses for, as LAT,LON")
+    reverse.add_argument(
+        "--columns",
+        metavar="LAT,LON",
+        default="latitude,longitude",
+        help="the columns of --input holding the point (default: "
+        "latitude,longitude; lat,lon is also recognised)",
+    )
+    return parser
+
+
+def _precision(name: str) -> Precision:
+    try:
+        return Precision[name.upper()]
+    except KeyError:
+        choices = ", ".join(p.name.lower() for p in Precision)
+        raise argparse.ArgumentTypeError(f"{name!r} is not one of {choices}") from None
+
+
+# --------------------------------------------------------------------------- #
+# Input
+# --------------------------------------------------------------------------- #
+
+
+def _read_queries(args: argparse.Namespace, stdin: IO[str]) -> list[Any]:
+    """The queries from the command line or ``--input``, as strings for
+    geocoding and ``geopy.point.Point`` objects for reverse geocoding."""
+    parse = _point if args.command == "reverse" else str
+    if args.queries:
+        if args.input:
+            raise SystemExit(
+                "give queries on the command line or with --input, not both"
+            )
+        return [parse(q) for q in args.queries]
+    if not args.input:
+        raise SystemExit(
+            "no queries: give some, or --input FILE (- for standard input)"
+        )
+    if args.input == "-":
+        return [parse(line) for line in stdin.read().splitlines() if line.strip()]
+    with open(args.input, newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        return []
+    header = [h.strip() for h in rows[0]]
+    if args.command == "reverse":
+        return _points_from_rows(rows, header, args.columns)
+    if args.column in header:
+        index = header.index(args.column)
+        rows = rows[1:]
+    else:
+        index = 0
+    return [row[index] for row in rows if row and row[index].strip()]
+
+
+def _points_from_rows(
+    rows: list[list[str]], header: list[str], columns: str
+) -> list[Any]:
+    wanted = [c.strip() for c in columns.split(",")]
+    if len(wanted) != 2:
+        raise SystemExit("--columns must name two columns, LAT,LON")
+    lower = [h.lower() for h in header]
+    aliases = {
+        wanted[0].lower(): ["latitude", "lat", "y"],
+        wanted[1].lower(): ["longitude", "lon", "lng", "long", "x"],
+    }
+    indices: list[int] = []
+    for name, fallbacks in aliases.items():
+        for candidate in [name, *fallbacks]:
+            if candidate in lower:
+                indices.append(lower.index(candidate))
+                break
+    if len(indices) == 2:
+        body = rows[1:]
+    else:
+        indices = [0, 1]
+        body = rows
+    return [
+        GeopyPoint(float(row[indices[0]]), float(row[indices[1]]))
+        for row in body
+        if len(row) > max(indices) and row[indices[0]].strip()
+    ]
+
+
+def _point(text: str) -> GeopyPoint:
+    try:
+        return GeopyPoint(text)
+    except ValueError:
+        raise SystemExit(f"{text!r} is not a point; give LAT,LON") from None
+
+
+# --------------------------------------------------------------------------- #
+# Views and output
+# --------------------------------------------------------------------------- #
+
+
+def _view(result: Any, args: argparse.Namespace) -> Any:
+    """``result`` narrowed by ``--first``, ``--at-least`` and ``--confident``."""
+    if args.first:
+        result = result.first_choices()
+    if args.at_least is not None:
+        result = result.at_least(args.at_least)
+    if args.confident is not None:
+        result = result.confident(args.confident)
+    return result
+
+
+def _fmt_metres(metres: float | None) -> str:
+    if metres is None:
+        return "-"
+    return f"{metres / 1000:.1f} km" if metres >= 10000 else f"{metres:.0f} m"
+
+
+def _fmt_point(candidate: Candidate) -> str:
+    return f"{candidate.point.latitude:.5f}, {candidate.point.longitude:.5f}"
+
+
+def _query_text(result: CandidateCollection) -> str:
+    query = result.query
+    if isinstance(query, GeopyPoint):
+        return f"{query.latitude:.5f}, {query.longitude:.5f}"
+    return str(query)
+
+
+def _round(value: float | None, places: int = 0) -> float | int | str:
+    if value is None:
+        return ""
+    return round(value, places) if places else round(value)
+
+
+def _text_geocode(result: Geocode, args: argparse.Namespace, out: IO[str]) -> None:
+    clusters = result.clusters(epsilon=args.epsilon)
+    out.write(f"{_query_text(result)}\n")
+    if not len(result):
+        out.write("  no candidates\n\n")
+        return
+    medoid = result.medoid
+    agreement = result.agreement(args.distance)
+    out.write(
+        f"  {len(result)} candidate{'s' if len(result) != 1 else ''} from "
+        f"{len(result.providers)} provider{'s' if len(result.providers) != 1 else ''}"
+        f" · agreement {agreement:.0%} within {_fmt_metres(args.distance)}"
+        f" · bounding radius {_fmt_metres(result.mbc_radius)}"
+        f" · {len(clusters)} cluster{'s' if len(clusters) != 1 else ''}"
+        f" at {_fmt_metres(args.epsilon)}\n"
+    )
+    agreed = result.agreed_components
+    if agreed:
+        out.write(
+            "  agreed: " + ", ".join(f"{k} {v}" for k, v in agreed.items()) + "\n"
+        )
+    merges = result.merge_distances()
+    if merges:
+        natural = result.natural_distance()
+        out.write("  groups at: " + ", ".join(_fmt_metres(m) for m in merges))
+        out.write(f" (natural cut {_fmt_metres(natural)})\n" if natural else "\n")
+    width = max(len(c.provider) for c in result)
+    for c, metres, label in zip(result, result.medoid_distances, clusters.labels):
+        tag = " medoid" if c is medoid else ""
+        conf = "" if c.confidence is None else f" {c.confidence:.0%}"
+        out.write(
+            f"  {c.provider:<{width}} #{c.rank} {str(c.precision):<12}{conf:>5} "
+            f"{_fmt_point(c)}  {_fmt_metres(metres):>7} to medoid  cluster {label}"
+            f"{tag}\n    {c.address}\n"
+        )
+    out.write("\n")
+
+
+def _text_reverse(
+    result: ReverseGeocode, args: argparse.Namespace, out: IO[str]
+) -> None:
+    out.write(f"{_query_text(result)}\n")
+    if not len(result):
+        out.write("  no candidates\n\n")
+        return
+    similarity = result.similarity()
+    nearest = result.nearest
+    consensus = result.consensus
+    out.write(
+        f"  {len(result)} candidate{'s' if len(result) != 1 else ''} from "
+        f"{len(result.providers)} provider{'s' if len(result.providers) != 1 else ''}"
+        f" · bounding radius {_fmt_metres(result.mbc_radius)}"
+        + (f" · addresses {similarity:.0%} alike" if similarity is not None else "")
+        + "\n"
+    )
+    if consensus is not None:
+        out.write(f"  consensus: {consensus.address}\n")
+    agreed = result.agreed_components
+    if agreed:
+        out.write(
+            "  agreed: " + ", ".join(f"{k} {v}" for k, v in agreed.items()) + "\n"
+        )
+    width = max(len(c.provider) for c in result)
+    for c, metres, sim in zip(result, result.displacements, result.similarities):
+        tags = (" nearest" if c is nearest else "") + (
+            " consensus" if c is consensus else ""
+        )
+        out.write(
+            f"  {c.provider:<{width}} #{c.rank} {str(c.precision):<12} "
+            f"{_fmt_point(c)}  {_fmt_metres(metres):>7} away  {sim:.0%} alike{tags}\n"
+            f"    {c.address}\n"
+        )
+    out.write("\n")
+
+
+def _rows_geocode(result: Geocode, args: argparse.Namespace) -> Iterator[list[Any]]:
+    clusters = result.clusters(epsilon=args.epsilon)
+    query = _query_text(result)
+    for c, metres, label in zip(result, result.medoid_distances, clusters.labels):
+        yield [
+            query,
+            c.provider,
+            c.rank,
+            c.point.latitude,
+            c.point.longitude,
+            c.address,
+            str(c.precision),
+            "" if c.confidence is None else c.confidence,
+            _round(metres),
+            int(label),
+        ]
+
+
+def _rows_reverse(
+    result: ReverseGeocode, args: argparse.Namespace
+) -> Iterator[list[Any]]:
+    query = _query_text(result)
+    for c, metres, sim in zip(result, result.displacements, result.similarities):
+        yield [
+            query,
+            c.provider,
+            c.rank,
+            c.point.latitude,
+            c.point.longitude,
+            c.address,
+            str(c.precision),
+            "" if c.confidence is None else c.confidence,
+            _round(metres),
+            round(sim, 3),
+        ]
+
+
+def _summary_geocode(result: Geocode, args: argparse.Namespace) -> list[Any]:
+    medoid = result.medoid
+    return [
+        _query_text(result),
+        len(result),
+        ";".join(result.providers),
+        _round(result.agreement(args.distance), 3) if len(result) else "",
+        _round(result.mbc_radius),
+        len(result.clusters(epsilon=args.epsilon)) if len(result) else 0,
+        _round(result.natural_distance()),
+        "" if medoid is None else medoid.provider,
+        "" if medoid is None else medoid.point.latitude,
+        "" if medoid is None else medoid.point.longitude,
+        "" if medoid is None else medoid.address,
+    ]
+
+
+def _summary_reverse(result: ReverseGeocode, args: argparse.Namespace) -> list[Any]:
+    nearest = result.nearest
+    consensus = result.consensus
+    displacements = dict(zip(result, result.displacements))
+    return [
+        _query_text(result),
+        len(result),
+        ";".join(result.providers),
+        _round(result.similarity(), 3),
+        _round(result.mbc_radius),
+        "" if nearest is None else nearest.provider,
+        "" if nearest is None else _round(displacements[nearest]),
+        "" if consensus is None else consensus.provider,
+        "" if consensus is None else consensus.address,
+    ]
+
+
+def _write(
+    results: Iterable[Any],
+    args: argparse.Namespace,
+    out: IO[str],
+    err: IO[str],
+    total: int,
+) -> None:
+    reverse = args.command == "reverse"
+    progress = not args.quiet and total > 1 and err.isatty()
+
+    def each() -> Iterator[Any]:
+        for i, result in enumerate(results, 1):
+            if progress:
+                err.write(f"\r{i}/{total}")
+                err.flush()
+            yield _view(result, args)
+        if progress:
+            err.write("\r" + " " * 12 + "\r")
+
+    if args.format == "text":
+        for result in each():
+            (_text_reverse if reverse else _text_geocode)(result, args, out)
+    elif args.format == "geojson":
+        features = []
+        for result in each():
+            if reverse:
+                features.extend(result.features())
+            else:
+                features.extend(result.clusters(epsilon=args.epsilon).features())
+        collection = {"type": "FeatureCollection", "features": features}
+        out.write(json.dumps(collection, indent=args.indent) + "\n")
+    elif args.format == "csv":
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(REVERSE_CANDIDATE_COLUMNS if reverse else CANDIDATE_COLUMNS)
+        for result in each():
+            writer.writerows(
+                (_rows_reverse if reverse else _rows_geocode)(result, args)
+            )
+    else:
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(REVERSE_SUMMARY_COLUMNS if reverse else SUMMARY_COLUMNS)
+        for result in each():
+            writer.writerow(
+                (_summary_reverse if reverse else _summary_geocode)(result, args)
+            )
+
+
+# --------------------------------------------------------------------------- #
+# Entry point
+# --------------------------------------------------------------------------- #
+
+
+def _build_pool(args: argparse.Namespace) -> GeocoderPool:
+    if args.config:
+        return GeocoderPool.fromfile(
+            args.config, skip_errors=not args.fail, cache=args.cache
+        )
+    return GeocoderPool(skip_errors=not args.fail, cache=args.cache)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    pool: GeocoderPool | None = None,
+    stdin: IO[str] | None = None,
+    stdout: IO[str] | None = None,
+    stderr: IO[str] | None = None,
+) -> int:
+    """Runs the command and returns its exit status: 0 on success, 1 when a
+    provider failed under ``--fail`` or the configuration is bad, 2 for a
+    usage error. ``pool`` replaces the one built from the arguments, for
+    tests and embedding."""
+    out = stdout or sys.stdout
+    err = stderr or sys.stderr
+    args = _parser().parse_args(argv)
+    if args.confident is not None and not 0 <= args.confident <= 1:
+        _parser().error("--confident must be between 0 and 1")
+    try:
+        queries = _read_queries(args, stdin or sys.stdin)
+    except SystemExit as exc:
+        err.write(f"errorgeopy: {exc}\n")
+        return 2
+    except OSError as exc:
+        err.write(f"errorgeopy: {exc}\n")
+        return 2
+    try:
+        pool = pool or _build_pool(args)
+    except (ConfigError, OSError, ValueError) as exc:
+        err.write(f"errorgeopy: {exc}\n")
+        return 1
+    many: Callable[[Iterable[Any]], Iterator[Any]] = (
+        pool.reverse_many if args.command == "reverse" else pool.geocode_many
+    )
+    with warnings.catch_warnings():
+        if args.quiet:
+            warnings.simplefilter("ignore")
+        else:
+            warnings.simplefilter("always")
+
+            def show(message: Warning | str, *_: Any, **__: Any) -> None:
+                err.write(f"warning: {message}\n")
+
+            warnings.showwarning = show
+        try:
+            _write(many(queries), args, out, err, len(queries))
+        except Exception as exc:  # a provider failure under --fail, or a bad point
+            err.write(f"errorgeopy: {type(exc).__name__}: {exc}\n")
+            return 1
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

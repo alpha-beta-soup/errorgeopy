@@ -44,6 +44,9 @@ docs = ["sphinx>=7", "furo"]
 typing = ["mypy>=1.8", "types-PyYAML"]
 dev = ["errorgeopy[test,docs,typing]", "ruff", "build", "twine"]
 
+[project.scripts]
+errorgeopy = "errorgeopy.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/alpha-beta-soup/errorgeopy"
 Source = "https://github.com/alpha-beta-soup/errorgeopy"
