@@ -27,11 +27,12 @@ import numpy as np
 from numpy.typing import NDArray
 from shapely.geometry import GeometryCollection, MultiPoint, Point
 
-from errorgeopy import _clustering
+from errorgeopy import _clustering, _utils
 from errorgeopy.candidate import C, Candidate, CandidateCollection, _geodataframe
 from errorgeopy.precision import Precision
 
 if TYPE_CHECKING:
+    import folium
     from geopandas import GeoDataFrame
 
 ClusterMethodName = Literal["dbscan", "hierarchical"]
@@ -262,6 +263,29 @@ class GeocodeClusters(Generic[C]):
         geopandas: ``pip install "errorgeopy[geopandas]"``.
         """
         return _geodataframe(self.features(), self._geocode._columns("cluster"))
+
+    def explore(
+        self,
+        *,
+        tiles: str | None = _utils.DEFAULT_TILES,
+        hull: bool = True,
+        circle: bool = True,
+        m: folium.Map | None = None,
+    ) -> folium.Map:
+        """A ``folium.Map`` of the candidates coloured by cluster (noise
+        grey), as :meth:`CandidateCollection.explore` otherwise. Needs
+        folium: ``pip install "errorgeopy[map]"``.
+        """
+        from errorgeopy import explore
+
+        return explore.explore(
+            self._geocode,
+            labels=[int(label) for label in self.labels],
+            tiles=tiles,
+            hull=hull,
+            circle=circle,
+            m=m,
+        )
 
     def _compute(self) -> None:
         geocode = self._geocode

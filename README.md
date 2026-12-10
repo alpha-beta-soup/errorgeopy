@@ -43,6 +43,7 @@ Requires Python 3.9 or later.
 ```sh
 pip install errorgeopy
 pip install "errorgeopy[geopandas]"   # adds to_geodataframe()
+pip install "errorgeopy[map]"         # adds explore(), a folium map
 ```
 
 ## Demo
@@ -119,7 +120,14 @@ result.confident(0.9)  # only candidates whose provider is at least 90% sure
 result.to_geojson()  # FeatureCollection: provider, rank, address, precision, confidence
 result.clusters().to_geojson()  # ... plus a cluster label per feature
 result.to_geodataframe()  # the same as a GeoDataFrame, with the geopandas extra
+result.explore()  # a folium map to eyeball it, with the map extra; .save("map.html")
+result.clusters().explore()  # ... coloured by cluster
 ```
+
+A saved map opened straight from disk shows "access blocked" tiles, because
+OpenStreetMap's tile servers want a Referer and browsers send none for
+`file://` pages: view it in a notebook, serve it (`python -m http.server`,
+then `http://localhost:8000/map.html`), or pass `tiles=` another provider.
 
 Reverse geocoding:
 

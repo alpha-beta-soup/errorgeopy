@@ -28,6 +28,7 @@ from shapely.geometry.base import BaseGeometry
 
 WGS84 = CRS.from_epsg(4326)
 WGS84_NAME = "EPSG:4326"
+DEFAULT_TILES = "OpenStreetMap"  # the basemap of explore(); see errorgeopy.explore
 
 Geometry = TypeVar("Geometry", bound=BaseGeometry)
 CoordinateTransform = Callable[[NDArray[np.float64]], NDArray[np.float64]]

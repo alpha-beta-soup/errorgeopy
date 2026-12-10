@@ -5,9 +5,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-- [ ] **Export helpers.** `to_geodataframe()` behind an optional geopandas
-      extra; an optional map helper (folium or lonboard) for eyeballing a result.
-      (`to_geojson()` exists.)
 - [ ] **Precision, component and confidence mappings against live
       services.** Pelias, Geocode.earth, OpenCage, HERE, MapBox and Geocodio
       are mapped from documentation only; record real responses when keys are
@@ -44,6 +41,8 @@ Working list, roughly in priority order. Tick things off as they land; keep
       `Cluster.precision`, `register_precision()`; ArcGIS asked for `Addr_type`.
 - [x] Agreement score: `Geocode.agreement(distance)` and `medoid_distances`.
 - [x] CLI: `errorgeopy geocode` and `errorgeopy reverse` (errorgeopy/cli.py).
+- [x] Export helpers: `to_geodataframe()` (geopandas extra) and `explore()`
+      (folium map, map extra); `to_geojson()` already existed.
 - [x] Hierarchical tree as numbers: `merge_distances()`, `natural_distance()`,
       `join_distances()`, `linkage()`; no dendrogram drawing by choice.
 - [x] Match confidence: `Candidate.confidence`, `confident()`, per-service

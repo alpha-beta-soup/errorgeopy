@@ -42,6 +42,7 @@ from errorgeopy.confidence import confidence_of
 from errorgeopy.precision import Precision, precision_of
 
 if TYPE_CHECKING:
+    import folium
     from geopandas import GeoDataFrame
 
     from errorgeopy._clustering import LinkageMethod
@@ -415,6 +416,34 @@ class CandidateCollection:
         ``geometry``. Needs geopandas: ``pip install "errorgeopy[geopandas]"``.
         """
         return _geodataframe(self.features(), self._columns())
+
+    def explore(
+        self,
+        *,
+        tiles: str | None = _utils.DEFAULT_TILES,
+        hull: bool = True,
+        circle: bool = True,
+        m: folium.Map | None = None,
+    ) -> folium.Map:
+        """A ``folium.Map`` of the candidates coloured by provider, with the
+        medoid ringed and the bounding circle and convex hull outlined; for
+        a reverse result, the point asked about and a line to each answer.
+        For a notebook, or ``.save("map.html")`` and serve the file (the
+        default tiles are refused to a page opened from disk; see
+        :mod:`errorgeopy.explore`). Needs folium:
+        ``pip install "errorgeopy[map]"``. See
+        :func:`errorgeopy.explore.explore` for the arguments; ``tiles`` is
+        the basemap, OpenStreetMap in greyscale by default, None for none.
+        """
+        from errorgeopy import explore
+
+        return explore.explore(
+            self,
+            tiles=tiles,
+            hull=hull,
+            circle=circle,
+            m=m,
+        )
 
     # ------------------------------------------------------------------ #
     # Projection

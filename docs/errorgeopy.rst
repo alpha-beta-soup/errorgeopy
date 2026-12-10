@@ -9,6 +9,12 @@ errorgeopy.geocoders
     :undoc-members:
     :show-inheritance:
 
+errorgeopy.explore
+------------------
+
+.. automodule:: errorgeopy.explore
+    :members: explore, COLOURS, NOISE_COLOUR, TILES
+
 errorgeopy.cli
 --------------
 
