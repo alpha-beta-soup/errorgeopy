@@ -42,6 +42,7 @@ Requires Python 3.9 or later.
 
 ```sh
 pip install errorgeopy
+pip install "errorgeopy[geopandas]"   # adds to_geodataframe()
 ```
 
 ## Demo
@@ -117,6 +118,7 @@ result.linkage()  # the scipy linkage matrix, for a dendrogram or your own cut
 result.confident(0.9)  # only candidates whose provider is at least 90% sure
 result.to_geojson()  # FeatureCollection: provider, rank, address, precision, confidence
 result.clusters().to_geojson()  # ... plus a cluster label per feature
+result.to_geodataframe()  # the same as a GeoDataFrame, with the geopandas extra
 ```
 
 Reverse geocoding:

@@ -21,15 +21,18 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, Callable, Generic, Literal, Union
+from typing import TYPE_CHECKING, Any, Callable, Generic, Literal, Union
 
 import numpy as np
 from numpy.typing import NDArray
 from shapely.geometry import GeometryCollection, MultiPoint, Point
 
 from errorgeopy import _clustering
-from errorgeopy.candidate import C, Candidate, CandidateCollection
+from errorgeopy.candidate import C, Candidate, CandidateCollection, _geodataframe
 from errorgeopy.precision import Precision
+
+if TYPE_CHECKING:
+    from geopandas import GeoDataFrame
 
 ClusterMethodName = Literal["dbscan", "hierarchical"]
 ClusterFunction = Callable[[NDArray[np.float64]], NDArray[np.int64]]
@@ -251,6 +254,14 @@ class GeocodeClusters(Generic[C]):
         """The labelled candidates as a GeoJSON FeatureCollection string.
         Keyword arguments go to ``json.dumps``."""
         return json.dumps(self.__geo_interface__, **kwargs)
+
+    def to_geodataframe(self) -> GeoDataFrame:
+        """The candidates as a ``geopandas.GeoDataFrame`` in WGS84, as
+        :meth:`CandidateCollection.to_geodataframe` with a ``cluster``
+        column holding each candidate's label (``-1`` for noise). Needs
+        geopandas: ``pip install "errorgeopy[geopandas]"``.
+        """
+        return _geodataframe(self.features(), self._geocode._columns("cluster"))
 
     def _compute(self) -> None:
         geocode = self._geocode

@@ -27,7 +27,7 @@ import shapely
 from geopy.location import Location as GeopyLocation
 from geopy.point import Point as GeopyPoint
 from numpy.typing import NDArray
-from shapely.geometry import MultiPoint, Point, Polygon
+from shapely.geometry import MultiPoint, Point, Polygon, shape
 from shapely.geometry.base import BaseGeometry
 
 from errorgeopy import _clustering, _utils
@@ -42,6 +42,8 @@ from errorgeopy.confidence import confidence_of
 from errorgeopy.precision import Precision, precision_of
 
 if TYPE_CHECKING:
+    from geopandas import GeoDataFrame
+
     from errorgeopy._clustering import LinkageMethod
     from errorgeopy.geocode import ClusterMethod, GeocodeClusters
 
@@ -180,7 +182,7 @@ class Candidate:
             "address": self.address,
             "precision": str(self.precision),
             "confidence": self.confidence,
-        }
+        }  # keys as PROPERTY_COLUMNS
 
     def feature(self, **extra: Any) -> dict[str, Any]:
         """The candidate as a GeoJSON Feature (a dictionary), with
@@ -199,6 +201,34 @@ class Candidate:
 
 CandidatesLike = Union[None, Candidate, Iterable[Candidate]]
 C = TypeVar("C", bound="CandidateCollection")
+
+
+PROPERTY_COLUMNS: tuple[str, ...] = (
+    "provider",
+    "rank",
+    "address",
+    "precision",
+    "confidence",
+)
+"""The keys of :attr:`Candidate.properties`, in order: the columns of
+:meth:`CandidateCollection.to_geodataframe`."""
+
+
+def _geodataframe(
+    features: list[dict[str, Any]], empty_columns: Iterable[str]
+) -> GeoDataFrame:
+    """A ``geopandas.GeoDataFrame`` in WGS84 from candidate Feature
+    dictionaries: properties as columns, in the order of the first feature
+    (every feature has the same keys), or ``empty_columns`` when there are
+    no features."""
+    gpd = _utils.optional_import("geopandas", "geopandas")
+    columns = list(features[0]["properties"]) if features else list(empty_columns)
+    return gpd.GeoDataFrame(
+        [f["properties"] for f in features],
+        columns=columns,
+        geometry=[shape(f["geometry"]) for f in features],
+        crs=_utils.WGS84_NAME,
+    )
 
 
 def coerce_candidates(candidates: CandidatesLike) -> list[Candidate]:
@@ -362,6 +392,11 @@ class CandidateCollection:
     def _query_property(self) -> dict[str, str]:
         return {} if self._query is None else {"query": str(self._query)}
 
+    def _columns(self, *extra: str) -> list[str]:
+        """The property names of :meth:`features`, in order, plus ``extra``
+        before ``query``: the columns of :meth:`to_geodataframe`."""
+        return [*PROPERTY_COLUMNS, *extra, *self._query_property()]
+
     @property
     def __geo_interface__(self) -> dict[str, Any]:
         """A GeoJSON FeatureCollection of the candidates."""
@@ -371,6 +406,15 @@ class CandidateCollection:
         """The candidates as a GeoJSON FeatureCollection string. Keyword
         arguments go to ``json.dumps`` (for example ``indent=2``)."""
         return json.dumps(self.__geo_interface__, **kwargs)
+
+    def to_geodataframe(self) -> GeoDataFrame:
+        """The candidates as a ``geopandas.GeoDataFrame`` in WGS84, one row
+        per candidate in candidate order, with the columns of the GeoJSON
+        properties (``provider``, ``rank``, ``address``, ``precision``,
+        ``confidence`` and ``query`` when there is one) and the point as
+        ``geometry``. Needs geopandas: ``pip install "errorgeopy[geopandas]"``.
+        """
+        return _geodataframe(self.features(), self._columns())
 
     # ------------------------------------------------------------------ #
     # Projection

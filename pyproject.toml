@@ -39,7 +39,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7", "pytest-cov>=4"]
+geopandas = ["geopandas>=0.14"]
+test = ["pytest>=7", "pytest-cov>=4", "errorgeopy[geopandas]"]
 docs = ["sphinx>=7", "furo"]
 typing = ["mypy>=1.8", "types-PyYAML"]
 dev = ["errorgeopy[test,docs,typing]", "ruff", "build", "twine"]
@@ -89,7 +90,7 @@ warn_unreachable = true
 files = ["errorgeopy", "tests", "docs/make_figure.py", "docs/demo.py"]
 
 [[tool.mypy.overrides]]
-module = ["geopy.*", "shapely.*", "scipy.*"]
+module = ["geopy.*", "shapely.*", "scipy.*", "geopandas.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

@@ -10,8 +10,10 @@ geographic coordinates and remain useful via ``__geo_interface__``.
 
 from __future__ import annotations
 
+import importlib
 import unicodedata
 from collections.abc import Iterable, Sequence
+from types import ModuleType
 from typing import Callable, TypeVar
 
 import numpy as np
@@ -25,9 +27,28 @@ from shapely.geometry import Point
 from shapely.geometry.base import BaseGeometry
 
 WGS84 = CRS.from_epsg(4326)
+WGS84_NAME = "EPSG:4326"
 
 Geometry = TypeVar("Geometry", bound=BaseGeometry)
 CoordinateTransform = Callable[[NDArray[np.float64]], NDArray[np.float64]]
+
+
+# --------------------------------------------------------------------------- #
+# Optional dependencies
+# --------------------------------------------------------------------------- #
+
+
+def optional_import(module: str, extra: str) -> ModuleType:
+    """Imports ``module``, or raises ``ImportError`` naming the errorgeopy
+    ``extra`` that installs it, for features that need a package the core
+    does not."""
+    try:
+        return importlib.import_module(module)
+    except ImportError as exc:
+        raise ImportError(
+            f"{module} is not installed; it is needed for this feature: "
+            f'pip install "errorgeopy[{extra}]"'
+        ) from exc
 
 
 # --------------------------------------------------------------------------- #
