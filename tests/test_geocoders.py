@@ -347,6 +347,18 @@ def test_limits_defaults_and_provider_defaults():
         Geocoder("ArcGIS", {"limits": {"requests_per_second": 1}})
 
 
+def test_concurrency_limit():
+    assert Geocoder("ArcGIS").concurrency == 1
+    g = Geocoder.from_instance(FakeGeocoder(), {"limits": {"concurrency": 4}})
+    assert g.concurrency == 4
+    assert g.limits["concurrency"] == 4
+    # not passed to geopy's RateLimiter, which would reject it
+    assert g.limiter is not None
+    for bad in (0, -1, 1.5, "2", True, None):
+        with pytest.raises(ConfigError, match="concurrency"):
+            Geocoder.from_instance(FakeGeocoder(), {"limits": {"concurrency": bad}})
+
+
 def test_provider_defaults_follow_the_instance_class():
     """Defaults are selected by the geopy class, whatever the provider is
     called."""
@@ -889,6 +901,80 @@ def test_geocode_many_runs_providers_in_parallel(high_street):
     # six queries at 50 ms each is 300 ms per provider; in series it would be
     # 900 ms
     assert 0.2 < elapsed < 0.7, elapsed
+
+
+class SlowGeocoder(FakeGeocoder):
+    """A FakeGeocoder whose answers take ``delay`` seconds, recording the
+    most requests ever in flight at once."""
+
+    def __init__(self, results: list[GeopyLocation], delay: float) -> None:
+        super().__init__(results)
+        self.delay = delay
+        self.in_flight = 0
+        self.most_in_flight = 0
+        self._lock = threading.Lock()
+
+    def _answer(self, method: str, query: Any, exactly_one: bool, kwargs: Any) -> Any:
+        with self._lock:
+            self.in_flight += 1
+            self.most_in_flight = max(self.most_in_flight, self.in_flight)
+        try:
+            time.sleep(self.delay)
+            return super()._answer(method, query, exactly_one, kwargs)
+        finally:
+            with self._lock:
+                self.in_flight -= 1
+
+
+def test_geocode_many_concurrency(high_street):
+    queries = [f"q{i}" for i in range(12)]
+    loc = [high_street[0].location]
+    serial = SlowGeocoder(loc, 0.03)
+    parallel = SlowGeocoder(loc, 0.03)
+    pool = GeocoderPool(
+        geocoders=[
+            Geocoder("serial", instance=serial),
+            Geocoder("parallel", {"limits": {"concurrency": 4}}, parallel),
+        ]
+    )
+    results = list(pool.geocode_many(queries))
+    assert [r.query for r in results] == queries, "still in query order"
+    assert all(r.providers == ["serial", "parallel"] for r in results)
+    assert serial.most_in_flight == 1
+    assert parallel.most_in_flight == 4
+    assert sorted(q for _, q, _ in parallel.calls) == sorted(queries), "each once"
+
+
+def test_geocode_many_concurrency_is_faster(high_street):
+    queries = [f"q{i}" for i in range(12)]
+    slow = SlowGeocoder([high_street[0].location], 0.05)
+    pool = GeocoderPool(geocoders=[Geocoder("A", {"limits": {"concurrency": 4}}, slow)])
+    start = time.monotonic()
+    assert len(list(pool.geocode_many(queries))) == 12
+    elapsed = time.monotonic() - start
+    # 12 queries at 50 ms is 600 ms one at a time; four at once, 150 ms
+    assert elapsed < 0.4, elapsed
+
+
+def test_concurrency_keeps_the_rate_limit(high_street):
+    slow = SlowGeocoder([high_street[0].location], 0.1)
+    limits = {"limits": {"concurrency": 4, "min_delay_seconds": 0.04}}
+    pool = GeocoderPool(geocoders=[Geocoder("A", limits, slow)])
+    list(pool.geocode_many([f"q{i}" for i in range(8)]))
+    starts = sorted(slow.times)
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    assert all(gap >= 0.035 for gap in gaps), gaps
+    assert slow.most_in_flight > 1, "responses still overlap"
+
+
+def test_concurrency_with_few_queries(high_street):
+    fake = FakeGeocoder([high_street[0].location])
+    pool = GeocoderPool(geocoders=[Geocoder("A", {"limits": {"concurrency": 8}}, fake)])
+    before = threading.active_count()
+    assert [r.query for r in pool.geocode_many(["a", "b", "a"])] == ["a", "b", "a"]
+    assert sorted(q for _, q, _ in fake.calls) == ["a", "b"]
+    time.sleep(0.05)
+    assert threading.active_count() <= before
 
 
 def test_geocode_many_uses_the_cache(high_street):

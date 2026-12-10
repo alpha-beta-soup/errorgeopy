@@ -1,4 +1,7 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - limits.concurrency: how many requests to a provider geocode_many() and
+    reverse_many() keep in flight at once (default 1); the rate limit
+    still spaces request starts. Geocoder.concurrency.
   - explore() on results and on clusters, behind the `map` extra: a
     folium map of the candidates coloured by provider or cluster, with
     the medoid, bounding circle, convex hull and, for a reverse result,

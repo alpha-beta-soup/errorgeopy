@@ -305,6 +305,13 @@ asks. The limit belongs to the provider, so it applies to single `geocode`
 calls in your own loop as well as to batches, and to `geocode` and `reverse`
 together.
 
+In a batch each provider sends one request at a time by default.
+`concurrency` keeps more in flight, which helps when a provider's responses
+are slower than its rate limit: four at once against a service answering in
+800 ms takes a quarter of the time. The rate limit still spaces the start of
+each request, so `concurrency` never raises the request rate above what
+`min_delay_seconds` allows. Leave Nominatim's public server at the defaults.
+
 ### Configuring providers
 
 Anything geopy supports can be used. Configuration is keyed by geopy geocoder
@@ -341,6 +348,7 @@ nominatim-local:
   domain: nominatim.example.internal
   limits:
     min_delay_seconds: 0
+    concurrency: 4
 ```
 
 ```python

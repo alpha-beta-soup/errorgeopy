@@ -129,10 +129,16 @@ DEFAULT_LIMITS: dict[str, Any] = {
     "min_delay_seconds": 0.0,
     "max_retries": 2,
     "error_wait_seconds": 5.0,
+    "concurrency": 1,
 }
 """The ``limits`` applied to every provider beneath :data:`PROVIDER_DEFAULTS`
-and the configuration: no delay between requests, and two retries, five
-seconds apart, on service errors (timeouts, quota, unavailability)."""
+and the configuration: no delay between requests, two retries, five
+seconds apart, on service errors (timeouts, quota, unavailability), and one
+request in flight at a time in batches."""
+
+_RATE_LIMITER_LIMITS = ("min_delay_seconds", "max_retries", "error_wait_seconds")
+"""The ``limits`` that configure geopy's ``RateLimiter``; ``concurrency`` is
+errorgeopy's own."""
 
 _WINDOW = 256
 """How far ahead of the slowest provider a faster one may run in a batch."""
@@ -262,7 +268,8 @@ class Geocoder:
                 reserved for keyword arguments to those methods, and
                 ``limits`` for ``min_delay_seconds`` (between requests),
                 ``max_retries`` and ``error_wait_seconds`` (on service
-                errors), and ``cache`` for what a
+                errors) and ``concurrency`` (requests in flight at once in
+                a batch), and ``cache`` for what a
                 :class:`~errorgeopy.Cache` may keep of this provider's
                 answers (a policy from :data:`CACHE_POLICIES`, or a mapping
                 of ``policy`` and ``max_age`` in seconds); all other keys
@@ -308,6 +315,16 @@ class Geocoder:
             raise ConfigError(
                 f"unknown limits for {name!r}: {sorted(unknown)}; "
                 f"choose from {sorted(DEFAULT_LIMITS)}"
+            )
+        concurrency = self._limits["concurrency"]
+        if (
+            isinstance(concurrency, bool)
+            or not isinstance(concurrency, int)
+            or concurrency < 1
+        ):
+            raise ConfigError(
+                f"limits.concurrency for {name!r} must be a whole number of at "
+                f"least 1, not {concurrency!r}"
             )
         self._cache_policy = _cache_block(
             name, defaults.get("cache"), expanded.pop("cache", None)
@@ -384,9 +401,17 @@ class Geocoder:
         return self._reverse_kwargs
 
     @property
+    def concurrency(self) -> int:
+        """How many requests to this provider :meth:`GeocoderPool.geocode_many`
+        and :meth:`GeocoderPool.reverse_many` keep in flight at once: the
+        ``concurrency`` limit, 1 unless configured."""
+        concurrency: int = self._limits["concurrency"]
+        return concurrency
+
+    @property
     def limits(self) -> dict[str, Any]:
-        """The effective ``min_delay_seconds``, ``max_retries`` and
-        ``error_wait_seconds``."""
+        """The effective ``min_delay_seconds``, ``max_retries``,
+        ``error_wait_seconds`` and ``concurrency``."""
         return self._limits
 
     @property
@@ -406,7 +431,9 @@ class Geocoder:
         with self._limiter_lock:
             if self._limiter is None:
                 self._limiter = RateLimiter(
-                    self._dispatch, swallow_exceptions=False, **self._limits
+                    self._dispatch,
+                    swallow_exceptions=False,
+                    **{k: self._limits[k] for k in _RATE_LIMITER_LIMITS},
                 )
             return self._limiter
 
@@ -620,6 +647,7 @@ class GeocoderPool:
               domain: nominatim.example.internal
               limits:
                 min_delay_seconds: 0
+                concurrency: 4
             ArcGIS:
               cache: full          # only with a licence to store results
 
@@ -728,14 +756,17 @@ class GeocoderPool:
         """Forward geocodes many addresses, yielding one :class:`Geocode`
         per query, in order, as each is complete.
 
-        Each provider works through the list in its own thread at its own
+        Each provider works through the list in its own threads at its own
         rate limit, so a slow provider (Nominatim at one request per second)
         never holds the others back, and the whole run takes about as long
-        as the slowest provider needs. Results are yielded lazily, so a
-        large list starts producing at once and the loop may be wrapped in a
-        progress bar. Identical queries are geocoded once. Each result
-        carries its query as :attr:`Geocode.query
-        <errorgeopy.CandidateCollection.query>`.
+        as the slowest provider needs. A provider configured with
+        ``limits: {concurrency: n}`` keeps up to ``n`` requests in flight,
+        which shortens a run when its responses are slow; the rate limit
+        still spaces the start of each request by ``min_delay_seconds``.
+        Results are yielded lazily, so a large list starts producing at once
+        and the loop may be wrapped in a progress bar. Identical queries are
+        geocoded once. Each result carries its query as
+        :attr:`Geocode.query <errorgeopy.CandidateCollection.query>`.
 
         Args:
             queries: the addresses to find.
@@ -787,14 +818,25 @@ class GeocoderPool:
         yielded = 0  # how many distinct queries have been assembled
         answers: queue.Queue[tuple[int, int, Any]] = queue.Queue()
 
+        # Each provider's workers take the next query from a shared counter,
+        # so with concurrency above 1 several queries are in flight at once.
+        claim = threading.Lock()
+        claimed = [0] * len(geocoders)
+
         def work(provider: int, g: Geocoder) -> None:
             try:
-                for i, query in enumerate(unique):
+                while True:
+                    with claim:
+                        i = claimed[provider]
+                        claimed[provider] += 1
+                    if i >= len(unique):
+                        return
                     with progress:
                         while not done.is_set() and i - yielded > _WINDOW:
                             progress.wait()
                     if done.is_set():
                         return
+                    query = unique[i]
                     answers.put(
                         (i, provider, self._candidates(g, method, query, extra_kwargs))
                     )
@@ -803,9 +845,13 @@ class GeocoderPool:
 
         threads = [
             threading.Thread(
-                target=work, args=(p, g), daemon=True, name=f"errorgeopy-{g.name}"
+                target=work,
+                args=(p, g),
+                daemon=True,
+                name=f"errorgeopy-{g.name}-{n}",
             )
             for p, g in enumerate(geocoders)
+            for n in range(min(g.concurrency, len(unique)))
         ]
         for t in threads:
             t.start()
