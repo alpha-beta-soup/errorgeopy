@@ -10,7 +10,9 @@ agree?" can always be answered.
 geocoding results). It holds the geometry of the answers: hulls, bounding
 circle, centroid and medoid, the agreement score and clustering, all
 computed in a local azimuthal equidistant projection in metres and returned
-in WGS84 longitude/latitude.
+in WGS84 longitude/latitude. A shape that crosses the 180° meridian is
+returned split there, as a ``MultiPolygon`` (or ``MultiLineString``) with
+every longitude from -180 to 180, as GeoJSON (RFC 7946) asks.
 
 .. moduleauthor Richard Law <richard.m.law@gmail.com>
 """
@@ -20,14 +22,14 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, TypeVar, Union
+from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 
 import numpy as np
 import shapely
 from geopy.location import Location as GeopyLocation
 from geopy.point import Point as GeopyPoint
 from numpy.typing import NDArray
-from shapely.geometry import MultiPoint, Point, Polygon, box, shape
+from shapely.geometry import MultiPoint, MultiPolygon, Point, Polygon, box, shape
 from shapely.geometry.base import BaseGeometry
 
 from errorgeopy import _clustering, _geometry, _utils
@@ -563,18 +565,29 @@ class CandidateCollection:
         azimuthal equidistant projection centred on the candidates.
         """
         if "projection" not in self._cache:
-            lons = [p.longitude for p in self.points]
             lats = [p.latitude for p in self.points]
-            crs = _utils.local_crs(_utils.mean_longitude(lons), sum(lats) / len(lats))
+            crs = _utils.local_crs(self._centre_longitude(), sum(lats) / len(lats))
             self._cache["projection"] = _utils.projection_functions(crs)
         forward, inverse = self._cache["projection"]
         return forward, inverse
 
+    def _centre_longitude(self) -> float:
+        """The longitude the local projection is centred on: the circular
+        mean of the candidates' longitudes. The collection must not be
+        empty."""
+        return _utils.mean_longitude([p.longitude for p in self.points])
+
     def _to_local(self, geom: _utils.Geometry) -> _utils.Geometry:
         return _utils.project(geom, self._projection()[0])
 
-    def _to_wgs84(self, geom: _utils.Geometry) -> _utils.Geometry:
-        return _utils.project(geom, self._projection()[1])
+    def _to_wgs84(self, geom: BaseGeometry) -> BaseGeometry:
+        """``geom`` turned back from the local projection into WGS84, and
+        split at the 180° meridian if it crosses it (a ``Polygon`` becomes a
+        ``MultiPolygon``, a ``LineString`` a ``MultiLineString``), so that
+        every longitude is from -180 to 180 as GeoJSON requires. Shapes that
+        do not cross are left as they are."""
+        wgs84 = _utils.project(geom, self._projection()[1])
+        return _utils.antimeridian_safe(wgs84, self._centre_longitude())
 
     def _shapely_points(self) -> list[Point]:
         """Candidate points as 3D ``shapely.geometry.Point`` objects in
@@ -620,7 +633,8 @@ class CandidateCollection:
         """
         if not self._candidates:
             return None
-        return self._to_wgs84(MultiPoint(self._projected_points()).centroid)
+        centroid = MultiPoint(self._projected_points()).centroid
+        return cast(Point, self._to_wgs84(centroid))
 
     @property
     def medoid(self) -> Candidate | None:
@@ -693,16 +707,18 @@ class CandidateCollection:
         return sum(d <= distance for d in distances) / len(distances)
 
     @property
-    def mbc(self) -> Polygon | None:
+    def mbc(self) -> Polygon | MultiPolygon | None:
         """The minimum bounding circle of the candidates as a
-        ``shapely.geometry.Polygon`` in WGS84. Needs at least two candidates,
-        or else this property is None. If all candidates coincide the result
-        is an empty polygon (see :attr:`mbc_radius`, which is then 0).
+        ``shapely.geometry.Polygon`` in WGS84 (a ``MultiPolygon`` if it
+        crosses the 180° meridian, split there). Needs at least two
+        candidates, or else this property is None. If all candidates
+        coincide the result is an empty polygon (see :attr:`mbc_radius`,
+        which is then 0).
         """
         if len(self) < 2:
             return None
         circle = shapely.minimum_bounding_circle(MultiPoint(self._projected_points()))
-        return self._to_wgs84(Polygon(circle))
+        return cast("Polygon | MultiPolygon", self._to_wgs84(Polygon(circle)))
 
     @property
     def mbc_radius(self) -> float | None:
@@ -723,7 +739,7 @@ class CandidateCollection:
         in WGS84, computed with ``shapely.concave_hull`` in the local
         projection. Needs at least four candidates, or else returns None. If
         the candidates are collinear the result degenerates to a
-        ``LineString``.
+        ``LineString``. Split at the 180° meridian if it crosses it.
 
         Args:
             ratio: between 0 and 1. Higher values are closer to the convex
@@ -742,7 +758,8 @@ class CandidateCollection:
         """A convex hull of the candidates as a ``shapely.geometry.Polygon``
         in WGS84. Needs at least three candidates, or else this property is
         None. If the candidates are collinear the result degenerates to a
-        ``LineString``, and if they coincide, to a ``Point``.
+        ``LineString``, and if they coincide, to a ``Point``. Split at the
+        180° meridian if it crosses it.
         """
         if len(self) < 3:
             return None
@@ -764,7 +781,8 @@ class CandidateCollection:
         ``confident``, a cluster's members) to describe a subset. Needs at
         least three candidates, or else returns None. Degenerates to a
         ``LineString`` if the candidates are collinear, and to an empty
-        polygon if they coincide.
+        polygon if they coincide. Split at the 180° meridian if it crosses
+        it.
 
         Args:
             p: between 0 and 1, exclusive. Defaults to 0.95.
@@ -807,9 +825,10 @@ class CandidateCollection:
             return None
         return _geometry.share_radius(self.medoid_distances, share)
 
-    def medoid_circle(self, share: float = 0.75) -> Polygon | None:
+    def medoid_circle(self, share: float = 0.75) -> Polygon | MultiPolygon | None:
         """The circle of :meth:`medoid_radius` about the :attr:`medoid`, as
-        a ``shapely.geometry.Polygon`` in WGS84. An empty polygon when the
+        a ``shapely.geometry.Polygon`` in WGS84 (a ``MultiPolygon`` if it
+        crosses the 180° meridian, split there). An empty polygon when the
         radius is 0. Needs at least two candidates, or else None.
 
         Args:
@@ -823,7 +842,7 @@ class CandidateCollection:
         projected = self._projected_points()
         centre = projected[self._medoid_index()]
         circle: Polygon = centre.buffer(radius, quad_segs=32)
-        return self._to_wgs84(circle)
+        return cast("Polygon | MultiPolygon", self._to_wgs84(circle))
 
     def bbox_coverage(self, at_least: int = 1) -> BaseGeometry | None:
         """The area covered by at least ``at_least`` of the candidates'

@@ -202,3 +202,64 @@ def test_explore_leaves_out_shapes_too_large_to_draw(high_street):
     assert "Convex hull" in names
     # Most answers are in Lower Hutt, so the medoid circle is still drawn.
     assert "Medoid circle (75%)" in names
+
+
+def _drawn_shapes(m: Any) -> dict[str, Any]:
+    """The shape drawn in each layer, by layer name."""
+    from shapely.geometry import shape
+
+    shapes = {}
+    for group in _of_type(m, folium.FeatureGroup):
+        for layer in _of_type(group, folium.GeoJson):
+            data = layer.data
+            geometry = data["features"][0]["geometry"] if "features" in data else data
+            shapes[group.layer_name] = shape(geometry)
+    return shapes
+
+
+def test_explore_draws_across_the_antimeridian_joined_up():
+    # Either side of the 180° meridian: drawn about 180, so 180.01 rather
+    # than -179.99, with every shape one continuous polygon (the shapes the
+    # library returns are split there).
+    from dataclasses import replace
+
+    fiji = [(-16.5, 179.99), (-16.5, -179.99), (-16.51, 179.995)]
+    candidates = [
+        make_candidate(str(i), lat, lon, f"P{i}") for i, (lat, lon) in enumerate(fiji)
+    ]
+    candidates[1] = replace(candidates[1], bbox=(-179.995, -16.505, -179.985, -16.495))
+    result = ReverseGeocode(candidates, query=(-16.5, -179.999))
+    m = result.explore()
+    shapes = _drawn_shapes(m)
+    assert set(shapes) == {
+        "Bounding circle",
+        "Convex hull",
+        "Ellipse (95%)",
+        "Medoid circle (75%)",
+    }
+    for name, geom in shapes.items():
+        assert geom.geom_type == "Polygon", name
+        assert geom.is_valid, name
+        west, _, east, _ = geom.bounds
+        assert 179.9 < west < east < 180.1, name
+    locations = [marker.location for marker in _of_type(m, folium.CircleMarker)]
+    assert all(179.9 < lon < 180.1 for _, lon in locations)
+    assert [-16.5, 180.01] in [[lat, round(lon, 6)] for lat, lon in locations]
+    query = [lon for _, lon in _of_type(m, folium.PolyLine)[0].locations]
+    assert all(179.9 < lon < 180.1 for lon in query)
+    (rectangle,) = _of_type(m, folium.Rectangle)
+    assert [round(lon, 6) for _, lon in rectangle.locations] == [180.005, 180.015]
+    bounds = [b for b in _descendants(m) if type(b).__name__ == "FitBounds"]
+    (south_west, north_east) = bounds[0].bounds
+    assert 179.9 < south_west[1] < north_east[1] < 180.1
+    # The popup still gives the answer's own coordinates.
+    assert "-179.990000" in m.get_root().render()
+
+
+def test_explore_draws_shapes_that_do_not_cross_as_returned(high_street):
+    result = Geocode(high_street)
+    shapes = _drawn_shapes(result.explore())
+    assert shapes["Bounding circle"].equals_exact(result.mbc, 0)
+    assert shapes["Convex hull"].equals_exact(result.convex_hull, 0)
+    assert shapes["Ellipse (95%)"].equals_exact(result.ellipse(), 0)
+    assert shapes["Medoid circle (75%)"].equals_exact(result.medoid_circle(), 0)
