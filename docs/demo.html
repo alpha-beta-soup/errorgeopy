@@ -131,6 +131,7 @@
       <label><input type="radio" name="colour" value="cluster"> cluster</label>
       <label><input type="radio" name="colour" value="confidence"> confidence</label>
     </div>
+    <p class="hint" id="cluster-legend" hidden><span class="dot-inline" style="background:#fff;box-shadow:inset 0 0 0 1.5px #4b5563"></span> </p>
     <p class="hint" id="confidence-legend" hidden>Match confidence: <span class="ramp"></span> low to high · <span class="dot-inline" style="background:#9ca3af"></span> none reported</p>
     <div id="components"></div>
     <div id="scales"></div>
@@ -164,6 +165,14 @@
 <script>
 const PALETTE = ["#d7301f", "#1f78b4", "#33a02c", "#ff7f00", "#6a3d9a", "#b15928", "#e7298a", "#0f766e"];
 const NOISE = "#9ca3af";
+// Clusters are numbered largest first. The largest CLUSTER_COLOURS.length
+// clusters of two or more answers get a colour each; an answer on its own,
+// or in a smaller cluster beyond those, is drawn LONE (white, dark ring), so
+// that no colour is ever shared by two clusters.
+const CLUSTER_COLOURS = [...PALETTE, "#17becf", "#bcbd22"];
+const LONE = "#ffffff", LONE_RING = "#4b5563";
+let clusterSizes = {};
+function ringFor(colour, fallback) { return colour === LONE ? LONE_RING : fallback; }
 const RAMP = ["#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"];  // ColorBrewer OrRd, low to high
 
 function rampColour(value) {
@@ -262,7 +271,10 @@ function assignColours(providers) {
 
 function colourFor(props) {
   const by = document.querySelector("input[name=colour]:checked").value;
-  if (tab === "forward" && by === "cluster") return props.cluster < 0 ? NOISE : PALETTE[props.cluster % PALETTE.length];
+  if (tab === "forward" && by === "cluster") {
+    if (props.cluster < 0) return NOISE;
+    return props.cluster < CLUSTER_COLOURS.length && (clusterSizes[props.cluster] || 0) > 1 ? CLUSTER_COLOURS[props.cluster] : LONE;
+  }
   if (tab === "forward" && by === "confidence") return props.confidence == null ? NOISE : rampColour(props.confidence);
   assignColours([props.provider]);
   return providerColour[props.provider];
@@ -326,7 +338,7 @@ function drawTree(d) {
   const r = Math.max(2, Math.min(5, step / 2 - 0.5));
   const leaves = order.map(i => {
     const p = features[i].properties;
-    return `<circle cx="${x[i].toFixed(1)}" cy="${y[i].toFixed(1)}" r="${r}" fill="${colourFor(p)}" stroke="#fff" stroke-width="1"><title>${p.provider} #${p.rank}: ${p.address}</title></circle>`;
+    return `<circle cx="${x[i].toFixed(1)}" cy="${y[i].toFixed(1)}" r="${r}" fill="${colourFor(p)}" stroke="${ringFor(colourFor(p), "#fff")}" stroke-width="1"><title>${p.provider} #${p.rank}: ${p.address}</title></circle>`;
   }).join("");
   const hierarchical = document.querySelector("input[name=method]:checked").value === "hierarchical";
   const cut = epsMetres();
@@ -391,11 +403,17 @@ document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click
 function render() {
   if (!current) return;
   const d = current;
+  clusterSizes = {};
+  d.candidates.features.forEach(f => { clusterSizes[f.properties.cluster] = (clusterSizes[f.properties.cluster] || 0) + 1; });
   $("notes").innerHTML = "";
   d.warnings.forEach(w => note("notes", w));
   $("stats").hidden = false;
   $("colour-by").hidden = false;
-  $("confidence-legend").hidden = document.querySelector("input[name=colour]:checked").value !== "confidence";
+  const by = document.querySelector("input[name=colour]:checked").value;
+  $("confidence-legend").hidden = by !== "confidence";
+  const loneCount = d.candidates.features.filter(f => colourFor(f.properties) === LONE).length;
+  $("cluster-legend").hidden = by !== "cluster" || loneCount === 0;
+  $("cluster-legend").lastChild.textContent = ` ${loneCount === 1 ? "1 answer" : loneCount + " answers"} on ${loneCount === 1 ? "its" : "their"} own or in a cluster smaller than the ${CLUSTER_COLOURS.length} largest, which have a colour each.`;
   $("candidates-title").hidden = false;
   $("s-count").textContent = d.candidates.features.length;
   $("s-providers").textContent = d.providers.length;
@@ -414,21 +432,24 @@ function render() {
   list.innerHTML = "";
   const bounds = [];
   const ordered = [...d.candidates.features].sort((a, b) => a.properties.medoid_distance - b.properties.medoid_distance);
+  const lone = [], coloured = [];  // lone answers drawn first, beneath the clusters
   ordered.forEach(f => {
     const p = f.properties, [lon, lat] = f.geometry.coordinates, colour = colourFor(p);
     const isMedoid = sameFeature(f, d.medoid);
     bounds.push([lat, lon]);
-    L.circleMarker([lat, lon], { radius: 8, color: isMedoid ? "#111" : "#fff", weight: isMedoid ? 3 : 1.5, fillColor: colour, fillOpacity: .9 })
-      .bindTooltip(`<b>${p.provider}</b> #${p.rank} · ${p.precision}${p.confidence == null ? "" : ` · ${Math.round(p.confidence * 100)}% sure`}<br>${p.address}`).addTo(layers.points);
+    const marker = L.circleMarker([lat, lon], { radius: 8, color: isMedoid ? "#111" : ringFor(colour, "#fff"), weight: isMedoid ? 3 : 1.5, fillColor: colour, fillOpacity: .9 })
+      .bindTooltip(`<b>${p.provider}</b> #${p.rank} · ${p.precision}${p.confidence == null ? "" : ` · ${Math.round(p.confidence * 100)}% sure`}<br>${p.address}`);
+    (colour === LONE ? lone : coloured).push(marker);
     const li = document.createElement("li");
     if (isMedoid) li.className = "medoid";
-    li.innerHTML = `<span class="dot" style="background:${colour}"></span><div>
+    li.innerHTML = `<span class="dot" style="background:${colour}${colour === LONE ? ";box-shadow:inset 0 0 0 1.5px " + LONE_RING : ""}"></span><div>
       <div class="who">${p.provider} · rank ${p.rank}${isMedoid ? " · medoid" : ""}</div>
       <div class="addr">${p.address}<span class="badge">${p.precision}</span>${p.confidence == null ? "" : `<span class="badge" title="the provider's own match score">${Math.round(p.confidence * 100)}% sure</span>`}
         <span class="badge">${fmtMetres(p.medoid_distance)} to medoid</span>
         <span class="badge">${p.cluster < 0 ? "noise" : "cluster " + p.cluster}</span></div></div>`;
     list.appendChild(li);
   });
+  [...lone, ...coloured].forEach(m => m.addTo(layers.points));
   $("components").innerHTML = componentsRow(d.components, d.agreed);
   $("scales").innerHTML = scalesRows(d);
   drawTree(d);
