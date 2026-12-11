@@ -389,6 +389,12 @@ class CandidateCollection:
 
     :class:`~errorgeopy.GeocoderPool` fills in ``asked``, ``no_match`` and
     ``failed``; see :attr:`asked` for how views treat them.
+
+    Two collections of the same type are equal when they hold equal
+    candidates in the same order. The query and the record of which
+    providers were asked, found no match or failed are not compared, so
+    equal collections can differ in :attr:`query` and
+    :attr:`response_rate`; compare those too when they matter.
     """
 
     def __init__(
@@ -412,7 +418,13 @@ class CandidateCollection:
 
     def __repr__(self) -> str:
         query = "" if self._query is None else f", query={self._query!r}"
-        return f"{type(self).__name__}({self._candidates!r}{query})"
+        responses = (
+            ""
+            if self._asked is None
+            else f", asked={list(self._asked)!r}, no_match={list(self._no_match)!r}"
+            f", failed={list(self._failed)!r}"
+        )
+        return f"{type(self).__name__}({self._candidates!r}{query}{responses})"
 
     @property
     def query(self) -> Any:

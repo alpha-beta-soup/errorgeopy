@@ -228,7 +228,9 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     first_choices(), dedupe(), clusters' members) keep them unchanged,
     while providers follows the view. A collection built by hand takes
     them as keyword arguments, and has None without asked. to_geojson()
-    adds them as members of the FeatureCollection.
+    adds them as members of the FeatureCollection, and repr() shows them
+    when known. Equality still compares only the candidates, as it never
+    compared the query.
   - Configuration values may refer to environment variables as ${NAME} or
     ${NAME:-default}; an unset variable without a default raises
     ConfigError when the pool is built.

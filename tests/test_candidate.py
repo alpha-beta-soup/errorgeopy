@@ -334,3 +334,16 @@ def test_responses_in_geojson():
     assert len(fc["features"]) == 1
     clustered = json.loads(g.clusters().to_geojson())
     assert {k: clustered[k] for k in members} == members
+
+
+def test_repr_and_equality_with_responses() -> None:
+    c = [make_candidate("Petone", -41.22, 174.87, "A")]
+    full = Geocode(c, query="Petone", asked=["A", "B", "C"], failed=["C"])
+    assert repr(full).endswith(
+        ", query='Petone', asked=['A', 'B', 'C'], no_match=['B'], failed=['C'])"
+    )
+    assert repr(full.first_choices()).endswith("no_match=['B'], failed=['C'])")
+    bare = Geocode(c)
+    assert "asked" not in repr(bare) and "failed" not in repr(bare)
+    # Equality is about the candidates only, as the class docstring says.
+    assert full == bare and full.response_rate != bare.response_rate
