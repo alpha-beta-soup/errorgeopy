@@ -479,3 +479,27 @@ def test_geocode_earth_reads_macroregion() -> None:
     # Without a macroregion, the region as before.
     nz = {"properties": {"region": "Wellington Region", "country_code": "NZ"}}
     assert components_of("GeocodeEarth", nz)["region"] == "Wellington Region"
+
+
+@pytest.mark.parametrize(
+    ("code", "country", "expected"),
+    [
+        ("IT-FI", "IT", "IT-FI"),
+        ("FI", "IT", "IT-FI"),  # HERE's countyCode
+        ("es-b", None, "ES-B"),
+        ("IT-52", "IT", None),  # first level: a region, not a subregion
+        ("RH", "FR", None),  # Geocode.earth's, not ISO
+        ("IT-FI", "FR", None),  # another country's
+        ("FI", None, None),  # short, country unknown
+        (None, "IT", None),
+    ],
+)
+def test_subregion_code(
+    code: str | None, country: str | None, expected: str | None
+) -> None:
+    assert iso.subregion_code(code, country) == expected
+
+
+def test_subregion_code_without_pycountry(no_pycountry: None) -> None:
+    assert iso.subregion_code("IT-FI", "IT") == "IT-FI"  # unchecked
+    assert iso.subregion_code("FI", "IT") is None  # short: cannot be checked

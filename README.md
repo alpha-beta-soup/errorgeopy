@@ -367,6 +367,23 @@ region. The names stay as each provider wrote them, so Mapbox's "Florence"
 comes with `IT-52`, Tuscany. In Ireland, ISO's first level is the
 province, so County Dublin is `IE-L`, Leinster.
 
+The level below the region is kept too, for reading, but not compared:
+
+```python
+result = pool.geocode("Lyon").first_choices()
+
+result.subregions  # ["Métropole de Lyon", "Rhône", ..., "Rhône"]
+result.subregion_codes  # ["FR-69M", None, ..., "FR-69"]: ISO 3166-2, where sent
+result[0].subregion  # "Métropole de Lyon"
+"subregion" in result.component_agreement()  # False
+```
+
+Providers' second levels differ in kind, not just in name: for Lyon some
+give the Métropole de Lyon and others the Rhône department, which since
+2015 no longer includes the city; for London, the City of Westminster,
+London or Greater London. There is no common level to roll them into, so
+comparing them would count different levels as disagreement.
+
 ### Agreement
 
 `mbc_radius` says how far apart the answers are, in metres. `agreement(d)` is

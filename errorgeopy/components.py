@@ -33,18 +33,39 @@ COMPONENTS: tuple[str, ...] = (
     "street",
     "locality",
     "city",
+    "subregion",
     "region",
     "postcode",
     "country",
+    "subregion_code",
     "region_code",
     "country_code",
 )
 """The component keys: the parts of the address in order from most to least
 specific, then codes for the region and country. ``locality`` is the suburb,
 district or neighbourhood within a city; ``region`` is the state, province or
-region within a country. ``region_code`` is ISO 3166-2 (``"DE-BY"``) and
+region within a country, and ``subregion`` the level below it (a county,
+province, department or council area), as the provider names it.
+``region_code`` is the first-level ISO 3166-2 subdivision (``"DE-BY"``),
+``subregion_code`` an ISO 3166-2 subdivision below that (``"IT-FI"``) and
 ``country_code`` ISO 3166-1 alpha-2 (``"DE"``), resolved by
-:mod:`errorgeopy.iso` from the codes or names the provider sent."""
+:mod:`errorgeopy.iso` from the codes or names the provider sent.
+
+``subregion`` and ``subregion_code`` are kept for reading but are not
+compared: providers' second levels differ in kind (London, Greater London
+and the borough of Westminster; the Rhône department and the Métropole de
+Lyon), and there is no common level to roll them into, so comparing them
+would count different levels as disagreement. See
+:data:`COMPARED_COMPONENTS`."""
+
+UNCOMPARED: frozenset[str] = frozenset({"subregion", "subregion_code"})
+"""Components that are read and kept but left out of component agreement."""
+
+COMPARED_COMPONENTS: tuple[str, ...] = tuple(
+    key for key in COMPONENTS if key not in UNCOMPARED
+)
+"""The components that :meth:`~errorgeopy.CandidateCollection.component_agreement`
+and :attr:`~errorgeopy.CandidateCollection.agreed_components` compare."""
 
 Components = dict[str, "str | None"]
 ComponentsFunction = Callable[[Mapping[str, Any]], Mapping[str, Any]]
@@ -95,16 +116,29 @@ def components_of(service: str, raw: Any) -> Components:
 
 
 def resolve_codes(components: Components) -> Components:
-    """``components`` with ``country_code`` and ``region_code`` resolved to
-    ISO 3166 codes (see :mod:`errorgeopy.iso`), from the codes given or,
-    with pycountry installed, from the ``country`` and ``region`` names;
-    None where neither resolves."""
+    """``components`` with ``country_code``, ``region_code`` and
+    ``subregion_code`` resolved to ISO 3166 codes (see
+    :mod:`errorgeopy.iso`), from the codes given or, with pycountry
+    installed, from the ``country`` and ``region`` names; None where
+    nothing resolves. A region code given for a lower level (Mapbox's
+    ``"IT-FI"``, the metropolitan city of Florence) is the subregion's,
+    with the region's name, when the provider gave no subregion; the
+    region code is rolled up."""
     result = dict(components)
     country = iso.country_code(result.get("country_code"), result.get("country"))
     result["country_code"] = country
+    sent_region_code = result.get("region_code")
     result["region_code"] = iso.region_code(
-        result.get("region_code"), result.get("region"), country
+        sent_region_code, result.get("region"), country
     )
+    result["subregion_code"] = iso.subregion_code(result.get("subregion_code"), country)
+    if iso.has_pycountry() and result["subregion_code"] is None:
+        lower = iso.subregion_code(sent_region_code, country)
+        if lower is not None:
+            # The provider's region is a level down: it is the subregion.
+            result["subregion_code"] = lower
+            if result.get("subregion") is None:
+                result["subregion"] = result.get("region")
     return result
 
 
@@ -139,6 +173,18 @@ def _first(mapping: Any, *keys: str) -> Any:
     return None
 
 
+def _first_iso(mapping: Any, *keys: str) -> Any:
+    """The first of ``keys`` whose value is a code below the first level of
+    ISO 3166-2, by errorgeopy.iso's rules (Nominatim's ``ISO3166-2-lvl*``
+    fields number OSM's admin levels, which map to ISO levels differently
+    by country); else the first value."""
+    values = [v for v in (_first(mapping, k) for k in keys) if v is not None]
+    for value in values:
+        if iso.subregion_code(value) is not None:
+            return value
+    return values[0] if values else None
+
+
 def _join(*parts: Any) -> str | None:
     words = [str(p).strip() for p in parts if p not in (None, "")]
     return " ".join(words) or None
@@ -147,6 +193,13 @@ def _join(*parts: Any) -> str | None:
 # --------------------------------------------------------------------------- #
 # Mappings
 # --------------------------------------------------------------------------- #
+
+_OSM_SUBREGION = ("province", "county", "state_district")
+"""OSM keys for the level below the region, in the order that matches the
+ISO 3166-2 code Nominatim and OpenCage send with them: the province of
+Barcelona (ES-B, not the comarca in ``county``), the Métropole de Lyon
+(FR-69M, not the department in ``state_district``), the City of
+Westminster (GB-WSM, not Greater London)."""
 
 _OSM_LOCALITY = ("suburb", "neighbourhood", "quarter", "city_district", "borough")
 _OSM_CITY = ("city", "town", "village", "municipality", "hamlet")
@@ -162,9 +215,13 @@ def nominatim(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "street": _first(address, "road", "pedestrian", "footway", "path"),
         "locality": _first(address, *_OSM_LOCALITY),
         "city": _first(address, *_OSM_CITY),
+        "subregion": _first(address, *_OSM_SUBREGION),
         "region": _first(address, "state", "region", "province"),
         "postcode": _first(address, "postcode"),
         "country": _first(address, "country"),
+        "subregion_code": _first_iso(
+            address, "ISO3166-2-lvl5", "ISO3166-2-lvl6", "ISO3166-2-lvl8"
+        ),
         "region_code": _first(address, "ISO3166-2-lvl4"),
         "country_code": _first(address, "country_code"),
     }
@@ -186,6 +243,7 @@ def photon(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "locality": _first(props, "district", "locality")
         or (name if kind in _PHOTON_LOCALITY_TYPES else None),
         "city": _first(props, "city") or (name if kind == "city" else None),
+        "subregion": _first(props, "county"),
         "region": _first(props, "state"),
         "postcode": _first(props, "postcode"),
         "country": _first(props, "country"),
@@ -225,6 +283,7 @@ def arcgis(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "street": street,
         "locality": _first(source, "District", "Nbrhd", "Neighborhood"),
         "city": _first(source, "City"),
+        "subregion": _first(source, "Subregion"),
         "region": _first(source, "Region"),
         "postcode": _first(source, "Postal"),
         "country": _first(source, "CntryName"),
@@ -235,6 +294,7 @@ def arcgis(raw: Mapping[str, Any]) -> Mapping[str, Any]:
 
 _GOOGLE_CODES = {
     "administrative_area_level_1": "region_code",
+    "administrative_area_level_2": "subregion_code",
     "country": "country_code",
 }
 
@@ -246,6 +306,7 @@ _GOOGLE_TYPES = {
     "neighborhood": "locality",
     "locality": "city",
     "postal_town": "city",
+    "administrative_area_level_2": "subregion",
     "administrative_area_level_1": "region",
     "postal_code": "postcode",
     "country": "country",
@@ -294,7 +355,8 @@ def pelias(raw: Mapping[str, Any]) -> Mapping[str, Any]:
 
     The region is the ``macroregion`` where there is one (England,
     Catalonia, Tuscany), since Who's On First's ``region`` there is the
-    level below (London, Barcelona, Firenze).
+    level below (London, Barcelona, Firenze), which is then the subregion;
+    elsewhere the subregion is the ``county``.
     """
     props = raw.get("properties")
     country = _first(props, "country_code")
@@ -317,16 +379,21 @@ def pelias(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     if _first(props, "macroregion"):
         region = _first(props, "macroregion")
         region_code = _first(props, "macroregion_a")
+        subregion = _first(props, "region")
+        subregion_code = _first(props, "region_a")
     else:
         region, region_code = _first(props, "region"), _first(props, "region_a")
+        subregion, subregion_code = _first(props, "county"), _first(props, "county_a")
     return {
         "house_number": _first(props, "housenumber"),
         "street": _first(props, "street"),
         "locality": locality,
         "city": city,
+        "subregion": subregion,
         "region": region,
         "postcode": _first(props, "postalcode"),
         "country": _first(props, "country"),
+        "subregion_code": subregion_code,
         "region_code": region_code,
         "country_code": _first(props, "country_code", "country_a"),
     }
@@ -335,7 +402,7 @@ def pelias(raw: Mapping[str, Any]) -> Mapping[str, Any]:
 def opencage(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     """OpenCage: the ``components`` dictionary, with OSM-like keys. Its
     ``ISO_3166-2`` list runs from the largest subdivision down, so the first
-    is the region."""
+    is the region and the second the subregion."""
     comps = raw.get("components")
     subdivisions = _first(comps, "ISO_3166-2")
     return {
@@ -343,9 +410,15 @@ def opencage(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "street": _first(comps, "road", "pedestrian", "footway", "path"),
         "locality": _first(comps, *_OSM_LOCALITY),
         "city": _first(comps, *_OSM_CITY),
+        "subregion": _first(comps, *_OSM_SUBREGION),
         "region": _first(comps, "state", "region", "province"),
         "postcode": _first(comps, "postcode"),
         "country": _first(comps, "country"),
+        "subregion_code": (
+            subdivisions[1]
+            if isinstance(subdivisions, list) and len(subdivisions) > 1
+            else None
+        ),
         "region_code": (
             subdivisions[0]
             if isinstance(subdivisions, list) and subdivisions
@@ -363,9 +436,13 @@ def here(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "street": _first(address, "street"),
         "locality": _first(address, "district", "subdistrict"),
         "city": _first(address, "city"),
+        "subregion": _first(address, "county") if _first(address, "state") else None,
         "region": _first(address, "state", "county"),
         "postcode": _first(address, "postalCode"),
         "country": _first(address, "countryName"),
+        "subregion_code": (
+            _first(address, "countyCode") if _first(address, "state") else None
+        ),
         "region_code": _first(address, "stateCode"),
         "country_code": _first(address, "countryCode"),
     }
@@ -375,6 +452,7 @@ _MAPBOX_CODES = {"region": "region_code", "country": "country_code"}
 
 _MAPBOX_TYPES = {
     "neighborhood": "locality",
+    "district": "subregion",
     "locality": "locality",
     "place": "city",
     "region": "region",
@@ -425,6 +503,7 @@ def geocodio(raw: Mapping[str, Any]) -> Mapping[str, Any]:
             _first(comps, "postdirectional"),
         ),
         "city": _first(comps, "city"),
+        "subregion": _first(comps, "county"),
         "region": _first(comps, "state"),
         "postcode": _first(comps, "zip"),
         "country": _first(comps, "country"),

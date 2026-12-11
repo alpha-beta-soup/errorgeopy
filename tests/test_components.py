@@ -8,7 +8,14 @@ from typing import Any
 
 import pytest
 
-from errorgeopy import COMPONENTS, Candidate, components_of, register_components
+from errorgeopy import (
+    COMPARED_COMPONENTS,
+    COMPONENTS,
+    Candidate,
+    Geocode,
+    components_of,
+    register_components,
+)
 from errorgeopy.components import registered_services
 
 from .conftest import make_candidate, make_location
@@ -269,7 +276,11 @@ FULL = {
 def test_components_mappings(
     service: str, raw: dict[str, Any], expected: dict[str, str | None]
 ) -> None:
-    assert components_of(service, raw) == expected
+    # Subregions are checked in their own test below.
+    found = components_of(service, raw)
+    assert {k: v for k, v in found.items() if not k.startswith("subregion")} == {
+        k: v for k, v in expected.items() if not k.startswith("subregion")
+    }
 
 
 def test_every_result_has_every_key() -> None:
@@ -364,9 +375,30 @@ def test_collection_components_and_agreement() -> None:
     assert agreement["postcode"] == 1.0
     assert agreement["city"] is None, "nobody reports it"
     assert ReverseGeocode([result[0]]).component_agreement() == dict.fromkeys(
-        COMPONENTS
+        COMPARED_COMPONENTS
     )
-    assert ReverseGeocode().component_agreement() == dict.fromkeys(COMPONENTS)
+    assert ReverseGeocode().component_agreement() == dict.fromkeys(COMPARED_COMPONENTS)
+
+
+def test_subregion_is_kept_but_not_compared() -> None:
+    def cand(provider: str, subregion: str, region: str) -> Candidate:
+        components: dict[str, str | None] = {"subregion": subregion, "region": region}
+        return Candidate(make_location("x", 0, 0), provider, components=components)
+
+    # Three providers' names for the level below England, for one address.
+    result = Geocode(
+        [
+            cand("GeocodeEarth", "London", "England"),
+            cand("MapBox", "Greater London", "England"),
+            cand("OpenCage", "City of Westminster", "England"),
+        ]
+    )
+    assert result.subregions == ["London", "Greater London", "City of Westminster"]
+    assert result[0].subregion == "London"
+    agreement = result.component_agreement()
+    assert "subregion" not in agreement and "subregion_code" not in agreement
+    assert agreement["region"] == 1.0
+    assert result.agreed_components == {"region": "England"}
 
 
 def test_agreed_components() -> None:
@@ -412,3 +444,155 @@ def test_agreed_components() -> None:
     assert ReverseGeocode([result[0]]).agreed_components == {}
     assert ReverseGeocode().agreed_components == {}
     assert ReverseGeocode([cand("A"), cand("B")]).agreed_components == {}
+
+
+@pytest.mark.parametrize(
+    ("service", "raw", "subregion", "code"),
+    [
+        # As sent in the live survey of December 2026, trimmed.
+        (
+            "Nominatim",
+            {
+                "address": {
+                    "state": "Toscana",
+                    "ISO3166-2-lvl4": "IT-52",
+                    "county": "Firenze",
+                    "ISO3166-2-lvl6": "IT-FI",
+                    "country_code": "it",
+                }
+            },
+            "Firenze",
+            "IT-FI",
+        ),
+        (
+            # OSM's admin level 5 is the province in Ireland: first level.
+            "Nominatim",
+            {
+                "address": {
+                    "region": "Leinster",
+                    "ISO3166-2-lvl5": "IE-L",
+                    "county": "County Dublin",
+                    "ISO3166-2-lvl6": "IE-D",
+                    "country_code": "ie",
+                }
+            },
+            "County Dublin",
+            "IE-D",
+        ),
+        (
+            "OpenCage",
+            {
+                "components": {
+                    "state": "Catalonia",
+                    "province": "Barcelona",
+                    "ISO_3166-2": ["ES-CT", "ES-B"],
+                    "ISO_3166-1_alpha-2": "ES",
+                }
+            },
+            "Barcelona",
+            "ES-B",
+        ),
+        (
+            "GeocodeEarth",
+            {
+                "properties": {
+                    "macroregion": "Wales",
+                    "region": "Cardiff",
+                    "region_a": "CRF",
+                    "country_code": "GB",
+                }
+            },
+            "Cardiff",
+            "GB-CRF",
+        ),
+        (
+            "GeocodeEarth",  # "RH" is not ISO; the Rhône department is FR-69
+            {
+                "properties": {
+                    "macroregion": "Auvergne-Rhone-Alpes",
+                    "region": "Rhône",
+                    "region_a": "RH",
+                    "country_code": "FR",
+                }
+            },
+            "Rhône",
+            None,
+        ),
+        (
+            "HereV7",
+            {
+                "address": {
+                    "state": "Toscana",
+                    "county": "Firenze",
+                    "countyCode": "FI",
+                    "countryCode": "ITA",
+                }
+            },
+            "Firenze",
+            "IT-FI",
+        ),
+        (
+            # Mapbox's region is the metropolitan city here: its code is the
+            # subregion's, and the region is rolled up to IT-52.
+            "MapBox",
+            {
+                "place_type": ["poi"],
+                "context": [
+                    {"id": "region.1", "text": "Florence", "short_code": "IT-FI"},
+                    {"id": "country.2", "text": "Italy", "short_code": "it"},
+                ],
+            },
+            "Florence",
+            "IT-FI",
+        ),
+        (
+            "MapBox",
+            {
+                "place_type": ["poi"],
+                "context": [
+                    {"id": "district.1", "text": "Greater London"},
+                    {"id": "region.2", "text": "England", "short_code": "GB-ENG"},
+                    {"id": "country.3", "text": "United Kingdom", "short_code": "gb"},
+                ],
+            },
+            "Greater London",
+            None,
+        ),
+        (
+            "Photon",
+            {"properties": {"county": "Barcelonès", "countrycode": "ES"}},
+            "Barcelonès",
+            None,
+        ),
+        (
+            "ArcGIS",
+            {
+                "attributes": {
+                    "Region": "Texas",
+                    "Subregion": "Travis County",
+                    "Country": "USA",
+                }
+            },
+            "Travis County",
+            None,
+        ),
+        (
+            "Geocodio",
+            {
+                "address_components": {
+                    "county": "Travis County",
+                    "state": "TX",
+                    "country": "US",
+                }
+            },
+            "Travis County",
+            None,
+        ),
+    ],
+)
+def test_subregion_mappings(
+    service: str, raw: dict[str, Any], subregion: str | None, code: str | None
+) -> None:
+    pytest.importorskip("pycountry")
+    found = components_of(service, raw)
+    assert (found["subregion"], found["subregion_code"]) == (subregion, code)

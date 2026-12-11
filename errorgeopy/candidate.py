@@ -35,6 +35,7 @@ from errorgeopy._geometry import Ellipse
 from errorgeopy._utils import CoordinateTransform
 from errorgeopy.bbox import BBox, as_bbox, bbox_of
 from errorgeopy.components import (
+    COMPARED_COMPONENTS,
     COMPONENTS,
     Components,
     components_of,
@@ -171,6 +172,22 @@ class Candidate:
         """The address string the provider returned."""
         address: str = self.location.address
         return address
+
+    @property
+    def subregion(self) -> str | None:
+        """The level below the region, as the provider names it: a county,
+        province, department or council area ("Firenze", "King County",
+        "Lower Hutt City"). Kept for reading only; it is not compared in
+        component agreement, since providers' levels below the region
+        differ in kind. None where the provider gave none."""
+        return self.components.get("subregion")
+
+    @property
+    def subregion_code(self) -> str | None:
+        """The ISO 3166-2 code of the :attr:`subregion` (``"IT-FI"``), where
+        the provider sent one that is in the ISO lists below the first
+        level; None otherwise."""
+        return self.components.get("subregion_code")
 
     @property
     def point(self) -> GeopyPoint:
@@ -419,6 +436,18 @@ class CandidateCollection:
         """The match confidence of each candidate, 0 to 1, or None where
         the provider reports none."""
         return [c.confidence for c in self._candidates]
+
+    @property
+    def subregions(self) -> list[str | None]:
+        """The :attr:`~Candidate.subregion` of each candidate, as each
+        provider names it, or None where it gave none. Not compared in
+        :meth:`component_agreement`."""
+        return [c.subregion for c in self._candidates]
+
+    @property
+    def subregion_codes(self) -> list[str | None]:
+        """The :attr:`~Candidate.subregion_code` of each candidate."""
+        return [c.subregion_code for c in self._candidates]
 
     @property
     def bboxes(self) -> list[BBox | None]:
@@ -1090,10 +1119,10 @@ class CandidateCollection:
             {'house_number': 1.0, 'street': 1.0, 'locality': 0.67, ...}
         """
         n = len(self._candidates)
-        result: dict[str, float | None] = dict.fromkeys(COMPONENTS)
+        result: dict[str, float | None] = dict.fromkeys(COMPARED_COMPONENTS)
         if n < 2:
             return result
-        for key in COMPONENTS:
+        for key in COMPARED_COMPONENTS:
             counts: dict[tuple[str, str], int] = {}
             for value in _comparables(self._candidates, key):
                 if value is not None:
@@ -1119,7 +1148,7 @@ class CandidateCollection:
         if len(self._candidates) < 2:
             return {}
         agreed: dict[str, str] = {}
-        for key in COMPONENTS:
+        for key in COMPARED_COMPONENTS:
             first = self._candidates[0].components[key]
             if first is None:
                 continue

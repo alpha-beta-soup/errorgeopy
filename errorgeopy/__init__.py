@@ -13,6 +13,7 @@ from errorgeopy.bbox import BBox, bbox_of, register_bbox  # noqa: E402
 from errorgeopy.cache import Cache  # noqa: E402
 from errorgeopy.candidate import Candidate, CandidateCollection  # noqa: E402
 from errorgeopy.components import (  # noqa: E402
+    COMPARED_COMPONENTS,
     COMPONENTS,
     components_of,
     register_components,
@@ -50,6 +51,7 @@ __all__ = [
     "confidence_of",
     "CandidateCollection",
     "CACHE_POLICIES",
+    "COMPARED_COMPONENTS",
     "COMPONENTS",
     "Cluster",
     "ClusterMethod",

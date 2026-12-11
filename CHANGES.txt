@@ -22,7 +22,12 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     "Deutschland" and "Germany" agree. region_code is always the
     first-level ISO 3166-2 subdivision: lower-level codes and names are
     rolled up (ES-B to ES-CT), and Geocode.earth's macroregion is read as
-    its region, since its region is a level lower (London, not England). ArcGIS is asked for Country and
+    its region, since its region is a level lower (London, not England).
+    The level below the region is kept as the subregion and
+    subregion_code components (Candidate.subregion and .subregion_code,
+    subregions and subregion_codes on collections) but not compared:
+    COMPARED_COMPONENTS lists what component_agreement() and
+    agreed_components compare. ArcGIS is asked for Subregion. ArcGIS is asked for Country and
     RegionAbbr, and its place-name answers no longer lose their region and
     country.
   - Unitless measures of disagreement. contradiction(): the share of pairs

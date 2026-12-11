@@ -29,6 +29,9 @@ Nothing queued.
 
 ## Done
 
+- [x] Subregion: the level below the region, kept as `subregion` and
+      `subregion_code` (properties on candidates and collections), not
+      compared.
 - [x] Region levels: `region_code` is the first-level ISO 3166-2
       subdivision, lower levels rolled up through pycountry; Geocode.earth's
       `macroregion` read as its region. Surveyed live across 12 countries.

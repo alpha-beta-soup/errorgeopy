@@ -911,7 +911,41 @@ def test_recorded(
     assert found == components
 
 
-CODES = ("region_code", "country_code")
+CODES = ("region_code", "country_code", "subregion", "subregion_code")
+"""Components checked in their own tables below rather than in RECORDED."""
+
+# The subregion of each recorded response that has one (none had an ISO
+# subregion code): New Zealand territorial authorities and US counties.
+RECORDED_SUBREGIONS: dict[str, str] = {
+    "GeocodeEarth: NZ address": "Auckland",
+    "GeocodeEarth: NZ street": "Lower Hutt",
+    "GeocodeEarth: NZ suburb": "Lower Hutt",
+    "GeocodeEarth: US address": "District of Columbia",
+    "GeocodeEarth: US neighbourhood, fallback": "Arlington County",
+    "GeocodeEarth: US venue": "King County",
+    "GeocodeEarth: NZ reverse": "Lower Hutt",
+    "HereV7: NZ house number": "Auckland City",
+    "HereV7: NZ street": "Lower Hutt City",
+    "HereV7: NZ locality": "Lower Hutt City",
+    "HereV7: US place": "King",
+    "HereV7: NZ reverse, unscored": "Lower Hutt City",
+}
+
+
+@pytest.mark.parametrize(
+    ("service", "raw", "subregion"),
+    [
+        pytest.param(s, r, RECORDED_SUBREGIONS.get(f"{s}: {label}"), id=f"{s}: {label}")
+        for s, label, r, _p, _c, _k in RECORDED
+    ],
+)
+def test_recorded_subregions(
+    service: str, raw: dict[str, Any], subregion: str | None
+) -> None:
+    found = components_of(service, raw)
+    assert found["subregion"] == subregion
+    assert found["subregion_code"] is None
+
 
 # ISO codes resolved for each recorded response (with pycountry), from the
 # codes the provider sent or, where the trimmed response kept none, from the

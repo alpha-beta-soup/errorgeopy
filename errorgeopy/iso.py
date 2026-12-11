@@ -41,7 +41,7 @@ from types import ModuleType
 
 from errorgeopy import _utils
 
-__all__ = ["country_code", "region_code", "has_pycountry"]
+__all__ = ["country_code", "region_code", "subregion_code", "has_pycountry"]
 
 _ALPHA2 = re.compile(r"^[A-Z]{2}$")
 _ALPHA3 = re.compile(r"^[A-Z]{3}$")
@@ -144,6 +144,38 @@ def region_code(
     if pc is not None and country is not None and isinstance(name, str):
         return _region_by_name(country, name)
     return None
+
+
+def subregion_code(code: object = None, country: str | None = None) -> str | None:
+    """The ISO 3166-2 code for a subdivision below the first level within
+    ``country``, from the code a provider sent, in full (``"IT-FI"``) or short
+    (``"FI"``, with ``country``). With pycountry, the code must be in the ISO
+    lists and not first-level (Geocode.earth's ``"RH"`` for the Rhône
+    department is not ISO, which is ``"FR-69"``); without it, only a code
+    sent in full is kept, unchecked. Not looked up from names: below the
+    first level, names repeat too often.
+
+        >>> subregion_code("FI", "IT")  # doctest: +SKIP
+        'IT-FI'
+    """
+    pc = _pycountry()
+    text = _clean(code)
+    if text is None:
+        return None
+    match = _SUBDIVISION.match(text)
+    if match:
+        if country is not None and match.group(1) != country:
+            return None
+        full = text
+    elif country is not None and _SHORT.match(text):
+        full = f"{country}-{text}"
+    else:
+        return None
+    if pc is None:
+        return full if full == text else None
+    if pc.subdivisions.get(code=full) is None or _first_level(full) == full:
+        return None
+    return full
 
 
 def _first_level(code: str) -> str:

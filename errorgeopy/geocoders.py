@@ -90,6 +90,7 @@ _ARCGIS_FIELDS = (
     "District",
     "Nbrhd",
     "City",
+    "Subregion",
     "Region",
     "RegionAbbr",
     "Postal",
