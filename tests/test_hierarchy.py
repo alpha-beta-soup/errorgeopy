@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from errorgeopy import Candidate, Geocode
+from errorgeopy import Candidate, Geocode, Precision
 from errorgeopy._clustering import linkage_matrix, natural_cut
 
 from .conftest import make_candidate
@@ -113,3 +113,40 @@ def test_on_real_candidates(high_street: list[Candidate]) -> None:
     joins = result.join_distances()
     assert all(merges[0] <= m <= merges[-1] for m in joins.values())
     assert len(joins) == len(result.providers) * (len(result.providers) - 1) // 2
+
+
+def test_natural_cut_floor() -> None:
+    Z = np.array(
+        [[0, 1, 3.0, 2], [2, 3, 450.0, 2], [4, 5, 820.0, 3], [6, 7, 4200.0, 5]]
+    )
+    assert natural_cut(Z, floor=0) == natural_cut(Z)
+    # Merges up to the floor are noise: all of them, one cluster at the floor.
+    assert natural_cut(Z, floor=5000) == 5000
+    assert natural_cut(Z, floor=4200) == 4200
+    # Above it, the floor is the lowest height: 3 m no longer opens a gap.
+    assert natural_cut(Z, floor=500) == pytest.approx((820 + 4200) / 2)
+    Z2 = np.array([[0, 1, 1.0, 2], [2, 3, 2.0, 3]])
+    assert natural_cut(Z2) == pytest.approx(1.5)  # splits a metre apart
+    assert natural_cut(Z2, floor=20) == 20
+
+
+def roof(metres: float, provider: str) -> Candidate:
+    c = northward(metres, provider)
+    return Candidate(c.location, provider, precision=Precision.POINT)
+
+
+def test_natural_distance_noise_floor() -> None:
+    near = Geocode([roof(0, "X"), roof(1, "Y"), roof(3, "Z")])
+    assert near.natural_distance() == 20  # twice a rooftop's 10 m
+    assert near.natural_distance(min_distance=0) == pytest.approx(2, rel=0.01)
+    assert len(near.clusters("hierarchical")) == 1
+    assert len(near.clusters("hierarchical", min_distance=0)) == 2
+    # A real outlier is still split off.
+    far = Geocode([roof(0, "X"), roof(1, "Y"), roof(1000, "Z")])
+    assert [c.providers for c in far.clusters("hierarchical")] == [["X", "Y"], ["Z"]]
+    with pytest.raises(ValueError, match="non-negative"):
+        near.natural_distance(min_distance=-1)
+    with pytest.raises(ValueError, match="non-negative"):
+        near.clusters("hierarchical", min_distance=-1)
+    with pytest.raises(TypeError, match="min_distance"):
+        near.clusters("hierarchical", distance=50, min_distance=5)

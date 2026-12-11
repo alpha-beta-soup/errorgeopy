@@ -1363,7 +1363,8 @@ class CandidateCollection:
                 ``linkage`` (default ``"complete"``) and either ``distance``
                 or ``n_clusters``; with neither, the tree is cut at
                 :meth:`natural_distance` (1 km with fewer than three
-                candidates).
+                candidates), whose noise floor ``min_distance`` may be
+                given too.
         """
         from errorgeopy.geocode import GeocodeClusters
 
@@ -1407,7 +1408,10 @@ class CandidateCollection:
         return [float(h) for h in _clustering.merge_heights(self.linkage(linkage))]
 
     def cluster_entropy(
-        self, distance: float | None = None, linkage: LinkageMethod = "complete"
+        self,
+        distance: float | None = None,
+        linkage: LinkageMethod = "complete",
+        min_distance: float | None = None,
     ) -> float | None:
         """How split the candidates are, from 0 when they all fall in one
         cluster to 1 when each is a cluster of its own: the Shannon entropy
@@ -1418,17 +1422,25 @@ class CandidateCollection:
         one, 0.59.
 
         Needs at least two candidates, and with no ``distance`` at least
-        three (for a natural distance), or else None.
+        three (for a natural distance), or else None. Answers within the
+        noise floor of :meth:`natural_distance` of each other count as one
+        cluster: three rooftop answers a metre apart score 0, not 0.58.
 
         Args:
             distance: the cut distance in metres, or None (default) for the
                 natural distance.
             linkage: as for :meth:`linkage`.
+            min_distance: the noise floor for the natural distance, as for
+                :meth:`natural_distance`; ignored with ``distance``.
         """
         n = len(self._candidates)
         if n < 2:
             return None
-        cut = self.natural_distance(linkage) if distance is None else distance
+        cut = (
+            self.natural_distance(linkage, min_distance)
+            if distance is None
+            else distance
+        )
         if cut is None:
             return None
         labels = _clustering.hierarchical_labels(
@@ -1438,7 +1450,9 @@ class CandidateCollection:
         p = counts / n
         return float(-(p * np.log(p)).sum() / np.log(n)) + 0.0
 
-    def natural_distance(self, linkage: LinkageMethod = "complete") -> float | None:
+    def natural_distance(
+        self, linkage: LinkageMethod = "complete", min_distance: float | None = None
+    ) -> float | None:
         """A distance, in metres, at which to cut the tree: the middle of
         the largest gap between consecutive :meth:`merge_distances`, where
         the structure of the disagreement changes most. Any distance within
@@ -1446,10 +1460,36 @@ class CandidateCollection:
         favour few clusters under complete linkage, since merge heights grow
         with group diameters; look at the merge distances themselves before
         trusting it. None with fewer than three candidates.
+
+        Differences smaller than the providers claim to resolve are not
+        structure. Merges at or below ``min_distance`` are treated as noise:
+        if every merge is, the answer is ``min_distance`` (cut there, all
+        the candidates are one cluster); otherwise the largest gap is sought
+        from ``min_distance`` up. Without it, a tree always has a largest
+        gap, so even answers a metre apart would be split.
+
+        Args:
+            linkage: as for :meth:`linkage`.
+            min_distance: the noise floor in metres. None (default) takes
+                twice the smallest of the candidates' :meth:`claimed_radii`:
+                two answers each within that radius of the truth can be that
+                far apart and both be right (20 m when the most precise
+                answer is a rooftop, 1 km when it is a street). 0 when no
+                candidate claims a radius. Pass 0 to count every merge.
         """
         if len(self._candidates) < 3:
             return None
-        return _clustering.natural_cut(self.linkage(linkage))
+        floor = self.noise_floor() if min_distance is None else min_distance
+        if floor < 0:
+            raise ValueError("min_distance must be non-negative")
+        return _clustering.natural_cut(self.linkage(linkage), floor)
+
+    def noise_floor(self) -> float:
+        """The default ``min_distance`` of :meth:`natural_distance`, in
+        metres: twice the smallest of the :meth:`claimed_radii`, or 0 when
+        no candidate claims one."""
+        radii = [r for r in self.claimed_radii() if r is not None]
+        return 2 * min(radii) if radii else 0.0
 
     def join_distances(
         self, linkage: LinkageMethod = "complete"

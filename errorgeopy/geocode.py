@@ -128,24 +128,14 @@ def _resolve_method(method: ClusterMethod, kwargs: dict[str, Any]) -> ClusterFun
         _reject_unknown(kwargs, "dbscan")
         return lambda X: _clustering.dbscan_labels(X, eps, min_samples)
     if method == "hierarchical":
-        # No distance and no n_clusters: cut at the collection's natural
-        # distance (see CandidateCollection.natural_distance), or 1 km when
-        # there are too few candidates for one.
+        # GeocodeClusters fills in the natural distance when neither
+        # distance nor n_clusters is given; a bare labeller cuts at 1 km.
         link = kwargs.pop("linkage", "complete")
         distance = kwargs.pop("distance", None)
         n_clusters = kwargs.pop("n_clusters", None)
         _reject_unknown(kwargs, "hierarchical")
         if distance is None and n_clusters is None:
-
-            def natural(X: _clustering.Points) -> _clustering.Labels:
-                cut = None
-                if len(X) > 2:
-                    cut = _clustering.natural_cut(_clustering.linkage_matrix(X, link))
-                return _clustering.hierarchical_labels(
-                    X, method=link, distance=1000.0 if cut is None else cut
-                )
-
-            return natural
+            distance = 1000.0
         return lambda X: _clustering.hierarchical_labels(
             X, method=link, distance=distance, n_clusters=n_clusters
         )
@@ -153,6 +143,30 @@ def _resolve_method(method: ClusterMethod, kwargs: dict[str, Any]) -> ClusterFun
         f"unknown clustering method {method!r}; choose 'dbscan', 'hierarchical' "
         "or pass a function"
     )
+
+
+def _natural_labeller(
+    geocode: CandidateCollection, kwargs: dict[str, Any]
+) -> ClusterFunction:
+    """Hierarchical clustering cut at ``geocode``'s natural distance, with
+    its noise floor (which needs the candidates' claimed radii, so is not
+    known from coordinates alone), or at 1 km when there are too few
+    candidates for one. Worked out when the labels are first wanted."""
+    link = kwargs.pop("linkage", "complete")
+    floor = kwargs.pop("min_distance", None)
+    kwargs.pop("distance", None)
+    kwargs.pop("n_clusters", None)
+    _reject_unknown(kwargs, "hierarchical")
+    if floor is not None and floor < 0:
+        raise ValueError("min_distance must be non-negative")
+
+    def natural(X: _clustering.Points) -> _clustering.Labels:
+        cut = geocode.natural_distance(link, floor)
+        return _clustering.hierarchical_labels(
+            X, method=link, distance=1000.0 if cut is None else cut
+        )
+
+    return natural
 
 
 def _reject_unknown(kwargs: dict[str, Any], method: str) -> None:
@@ -171,7 +185,15 @@ class GeocodeClusters(Generic[C]):
         self, geocode: C, method: ClusterMethod = "dbscan", **kwargs: Any
     ) -> None:
         self._geocode = geocode
-        self._labeller = _resolve_method(method, dict(kwargs))
+        kwargs = dict(kwargs)
+        if (
+            method == "hierarchical"
+            and kwargs.get("distance") is None
+            and kwargs.get("n_clusters") is None
+        ):
+            self._labeller = _natural_labeller(geocode, kwargs)
+        else:
+            self._labeller = _resolve_method(method, kwargs)
         self._labels: NDArray[np.int64] | None = None
         self._clusters: list[Cluster[C]] | None = None
 

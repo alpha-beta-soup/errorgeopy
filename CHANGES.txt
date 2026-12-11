@@ -142,7 +142,12 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     claimed radius is half the diagonal of the provider's bounding box but
     at least TYPICAL_RADII for the answer's precision (typical=None for
     boxes only). cluster_entropy(): normalised entropy of the clusters at
-    the natural cut, 0 all together to 1 all apart.
+    the natural cut, 0 all together to 1 all apart. The natural cut has a
+    noise floor, min_distance, by default noise_floor(): twice the
+    smallest claimed radius. Merges below it are not structure, so
+    answers closer than the providers claim to resolve are one cluster
+    (three rooftops a metre apart score 0, not 0.58); min_distance=0
+    counts every merge.
   - Leaving each provider out. dissent(distance) gives, for each
     provider, a Dissent: how much mbc_radius shrinks, agreement(distance)
     rises and contradiction() falls without that provider's answers (None

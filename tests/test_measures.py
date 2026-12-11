@@ -228,3 +228,22 @@ def test_medoid_is_the_least_total_distance_and_central_the_nearest_centroid() -
 
 def test_medoid_and_central_empty() -> None:
     assert Geocode([]).medoid is None and Geocode([]).central is None
+
+
+def test_cluster_entropy_noise_floor() -> None:
+    """Rooftop answers a metre or two apart are one place: entropy 0, not
+    the 0.58 of splitting them at the largest of their tiny gaps."""
+    roofs = Geocode(
+        [
+            answer(0, 0, Precision.POINT),
+            answer(1, 0, Precision.POINT),
+            answer(0, 2, Precision.POINT),
+        ]
+    )
+    assert roofs.noise_floor() == 20.0
+    assert roofs.cluster_entropy() == 0.0
+    assert some(roofs.cluster_entropy(min_distance=0)) > 0.5, "every merge counts"
+    # Unknown precision claims no radius, so no floor.
+    bare = Geocode([answer(0, 0), answer(1, 0), answer(0, 2)])
+    assert bare.noise_floor() == 0.0
+    assert some(bare.cluster_entropy()) > 0.5

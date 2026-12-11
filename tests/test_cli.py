@@ -480,9 +480,11 @@ def test_flag_conditions() -> None:
     assert flagged("agreement<0.9") == ["split"]
     assert flagged("radius>1000") == ["split"]
     assert flagged("radius<=1000") == ["agreed"]  # lonely has no radius
-    # The natural cut splits even answers metres apart, so entropy is
-    # defined for both measurable queries; one answer has none.
+    # Entropy is defined for both measurable queries; one answer has none.
+    # The agreed answers are metres apart, inside the noise floor of
+    # localities, so they are one cluster.
     assert flagged("entropy>=0") == ["agreed", "split"]
+    assert flagged("entropy>0") == ["split"]
     assert flagged("entropy>1") == []
     assert flagged("providers<2") == ["lonely"]
     assert flagged("response<0.5") == ["lonely"]  # 1 of 5

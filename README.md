@@ -70,7 +70,9 @@ Reverse geocoding:
 result = pool.reverse((-41.2296258, 174.8828724))  # 2A Tory Street, Petone
 
 result.addresses  # every provider's answer
-result.dedupe(threshold=95)  # fuzzily de-duplicated: wordings differing only in order, case or punctuation
+result.dedupe(
+    threshold=95
+)  # fuzzily de-duplicated: wordings differing only in order, case or punctuation
 result.extract("Tory Street, Petone")  # best (Candidate, score) pairs, 0 to 100
 result.consensus  # the Candidate whose wording is most like all the others
 result.similarities  # how alike each answer is to the consensus, 0 to 1
@@ -373,6 +375,8 @@ result.join_distances()  # {("Nominatim", "Photon"): 3.1, ...}: when each pair o
 
 The natural distance is a heuristic, and under complete linkage tends to favour few clusters; look at the merge distances themselves before trusting it.
 
+It also has a noise floor. A tree always has a largest gap, so without one, three rooftop answers a metre apart would be split at the larger of their tiny gaps. Merges at or below `min_distance` are not counted as structure: when every merge is below it the candidates are one cluster, and otherwise the largest gap is sought from the floor up. By default the floor is `noise_floor()`, twice the smallest of the candidates' `claimed_radii()` (two answers each within that radius of the truth can be that far apart and both be right): 20 m when the most precise answer is a rooftop, 1 km when it is a street, and 0 when no answer claims a precision. `cluster_entropy()` and `clusters("hierarchical")` take `min_distance` too; pass 0 to count every merge.
+
 ![The complete-linkage tree of the seven High Street answers, with joins from 130 m to 9.5 km and the natural cut at about 6.5 km splitting them into two clusters](docs/img/high-street-tree.svg)
 
 errorgeopy draws no plots itself, but scipy draws the dendrogram from the matrix, given matplotlib:
@@ -583,7 +587,7 @@ The same from the shell. `errorgeopy geocode` and `errorgeopy reverse` take quer
 
 `--precision` (exactly), `--at-least`, `--at-most` and `--confident` narrow the candidates as the Python views do, and `--first` then keeps each provider's best-ranked answer that is left: `--first --precision locality` is `first_choices(Precision.LOCALITY)`. `--distance` sets the agreement distance and `--epsilon` the DBSCAN neighbourhood, both in metres and 1000 by default.
 
-`--flag` writes only the queries that need a person. Each condition is a metric, `<`, `>`, `<=` or `>=`, and a number, measured on what is written out (after `--first` and the other filters): `agreement` (at `--distance`), `contradiction`, `entropy` (`cluster_entropy()`; weak for triage, since answers metres apart can still fall in separate clusters), `radius` (`mbc_radius`, metres), `response` (`response_rate`), `providers` (how many have a candidate) and, for reverse geocoding, `similarity` (how alike the addresses are, 0 to 1; never met by forward results). Repeat it to flag queries meeting any of the conditions. Quote each condition, since the shell reads `<` and `>` as redirection. A measure that is undefined for a query, such as the agreement of a single answer, never meets a condition, on either side; flag those with `providers<2` or `response<0.5`. In Python, `Condition.parse("agreement<0.6")` reads the same conditions and `.met(result, distance)` tests one.
+`--flag` writes only the queries that need a person. Each condition is a metric, `<`, `>`, `<=` or `>=`, and a number, measured on what is written out (after `--first` and the other filters): `agreement` (at `--distance`), `contradiction`, `entropy` (`cluster_entropy()`), `radius` (`mbc_radius`, metres), `response` (`response_rate`), `providers` (how many have a candidate) and, for reverse geocoding, `similarity` (how alike the addresses are, 0 to 1; never met by forward results). Repeat it to flag queries meeting any of the conditions. Quote each condition, since the shell reads `<` and `>` as redirection. A measure that is undefined for a query, such as the agreement of a single answer, never meets a condition, on either side; flag those with `providers<2` or `response<0.5`. In Python, `Condition.parse("agreement<0.6")` reads the same conditions and `.met(result, distance)` tests one.
 
 `--format report` prints a table of how each provider fared across the batch (from `batch_report()`, after the filters and `--flag`), and the median distance between each pair of providers' first choices; `--format report-csv` writes the providers' rows as CSV.
 

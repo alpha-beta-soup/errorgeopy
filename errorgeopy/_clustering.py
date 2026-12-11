@@ -93,16 +93,27 @@ def merge_heights(Z: Points) -> Points:
     return np.asarray(Z[:, 2], dtype=np.float64)
 
 
-def natural_cut(Z: Points) -> float | None:
+def natural_cut(Z: Points, floor: float = 0.0) -> float | None:
     """A cut distance for linkage matrix ``Z`` in the middle of the largest
     gap between consecutive merge heights, where the structure changes most
     between one merge and the next. Cutting anywhere inside that gap gives
     the same clusters. None when there are fewer than two merges (fewer
     than three points), since one merge leaves no gap to compare.
+
+    ``floor`` is a distance below which differences are noise. Merges at
+    or below it are not structure: when every merge is, the cut is the
+    floor itself (one cluster); otherwise the floor stands in for them as
+    the lowest height, so the largest gap is sought from the floor up. With
+    a floor of 0 (the default), every merge counts.
     """
     heights = merge_heights(Z)
     if len(heights) < 2:
         return None
+    if floor > 0:
+        above = [float(h) for h in heights if h > floor]
+        if not above:
+            return float(floor)
+        heights = np.array([float(floor), *above])
     gaps = np.diff(heights)
     i = int(np.argmax(gaps))
     return float((heights[i] + heights[i + 1]) / 2)

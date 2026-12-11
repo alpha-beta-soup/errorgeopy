@@ -194,8 +194,7 @@ def _parser() -> argparse.ArgumentParser:
             "'agreement<0.6'; quote it, or the shell reads > as redirection. "
             "Repeat for any of several conditions. A measure that is undefined "
             "for a query (agreement of one candidate, say) never meets a "
-            "condition. Prefer agreement and contradiction to entropy, which "
-            "splits even answers metres apart. Metrics: " + ", ".join(METRICS),
+            "condition. Metrics: " + ", ".join(METRICS),
         )
         sub.add_argument(
             "--first",

@@ -316,8 +316,8 @@ def _rate(count: int, total: int) -> float | None:
 METRICS: dict[str, str] = {
     "agreement": "share of candidates within --distance of the medoid, 0 to 1",
     "contradiction": "share of pairs further apart than their providers allow",
-    "entropy": "cluster entropy, 0 all together to 1 all apart; weak for "
-    "triage, as answers metres apart can still fall in separate clusters",
+    "entropy": "cluster entropy at the natural cut, 0 all together to 1 all "
+    "apart; answers closer than their claimed precision count as one cluster",
     "radius": "radius of the minimum bounding circle, metres",
     "response": "share of the providers asked that answered, 0 to 1",
     "providers": "how many providers have a candidate in the view",
