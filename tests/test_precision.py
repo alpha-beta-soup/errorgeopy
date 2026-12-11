@@ -1,6 +1,7 @@
 """The precision mappings. Raw responses for Nominatim, Photon and ArcGIS
 were recorded from the live services; Google's follow its documentation
-closely enough to be representative; the rest are documentation only."""
+closely enough to be representative; the rest follow the documentation
+here, and are checked against recorded responses in test_recorded.py."""
 
 from __future__ import annotations
 

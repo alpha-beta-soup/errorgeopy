@@ -107,6 +107,8 @@ PROVIDER_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
         "cache": {"policy": "off"},
     },
     "GoogleV3": {"cache": {"policy": "point", "max_age": 30 * 86400}},
+    "MapBox": {"cache": {"policy": "off"}},
+    "HereV7": {"cache": {"policy": "full", "max_age": 30 * 86400}},
 }
 """Per-service defaults for the ``geocode``, ``reverse``, ``limits`` and
 ``cache`` configuration blocks, keyed by geopy geocoder class name, applied
@@ -117,8 +119,10 @@ The ``cache`` defaults follow the providers' published terms as of late
 the ArcGIS World Geocoding Service forbids storing results unless the
 request sets ``forStorage`` (a billed option geopy does not expose), so it is
 not cached at all; Google permits caching coordinates only, for up to 30
-days, so only the point is kept and it expires; Nominatim asks that results
-*be* cached. Nominatim's usage policy asks for at most
+days, so only the point is kept and it expires; Mapbox forbids caching
+results from its temporary ``mapbox.places`` endpoint, which is the one
+geopy calls, so it is not cached; HERE allows keeping results for up to 30
+days; Nominatim asks that results *be* cached. Nominatim's usage policy asks for at most
 one request per second, and it (like the Nominatim-based OpenMapQuest and
 PickPoint) only returns address components for forward geocoding when
 ``addressdetails`` is requested. ArcGIS only reports its ``Addr_type`` (the

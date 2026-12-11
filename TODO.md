@@ -5,10 +5,10 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-- [ ] **Precision, component and confidence mappings against live
-      services.** Pelias, Geocode.earth, OpenCage, HERE, MapBox and Geocodio
-      are mapped from documentation only; record real responses when keys are
-      available and add them to the tests.
+- [ ] **Normalise country and region components.** Providers name them
+      differently ("United States", "United States of America", "US";
+      "Wellington Region", "Wellington", "WGN"), so component agreement
+      undercounts. Compare by ISO codes where the raw response carries them.
 - [ ] **libpostal fallback for components.** `Candidate.components` comes
       from providers' structured responses; parse the address string with
       libpostal (pypostal) for providers that return only a string, behind an
@@ -38,6 +38,8 @@ Working list, roughly in priority order. Tick things off as they land; keep
       `Cluster.precision`, `register_precision()`; ArcGIS asked for `Addr_type`.
 - [x] Agreement score: `Geocode.agreement(distance)` and `medoid_distances`.
 - [x] CLI: `errorgeopy geocode` and `errorgeopy reverse` (errorgeopy/cli.py).
+- [x] Live-service mappings: Geocode.earth, OpenCage, HERE, MapBox and
+      Geocodio checked against recorded responses (tests/test_recorded.py).
 - [x] Per-provider concurrency: `limits.concurrency` for batches.
 - [x] Export helpers: `to_geodataframe()` (geopandas extra) and `explore()`
       (folium map, map extra); `to_geojson()` already existed.

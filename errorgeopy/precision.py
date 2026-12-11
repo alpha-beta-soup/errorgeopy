@@ -9,10 +9,9 @@ dropped before measuring how far apart the providers' answers are::
 
     result.at_least(Precision.STREET).mbc_radius
 
-Mappings for the providers errorgeopy uses by default (Nominatim, Photon,
-ArcGIS) and for GoogleV3 are exercised against recorded responses. Those for
-Pelias, Geocode.earth, OpenCage, HERE, MapBox and Geocodio follow the
-providers' documentation and have not been run against the live services.
+Mappings for Nominatim, Photon, ArcGIS, Geocode.earth (and so Pelias),
+OpenCage, HERE, MapBox and Geocodio are exercised against responses recorded
+from the live services; GoogleV3's follows its documentation.
 Any other provider, and any response a mapping cannot read, is
 :attr:`Precision.UNKNOWN`. Register your own with :func:`register_precision`.
 
@@ -343,7 +342,7 @@ def googlev3(raw: Any) -> Precision:
 
 
 # --------------------------------------------------------------------------- #
-# Providers mapped from documentation only
+# Providers mapped from documentation, checked against recorded responses
 # --------------------------------------------------------------------------- #
 
 _PELIAS_LAYERS = {

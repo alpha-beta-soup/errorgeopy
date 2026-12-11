@@ -230,14 +230,30 @@ def googlev3(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     return found
 
 
+_PELIAS_LOCALADMIN_IS_CITY = frozenset({"NZ"})
+"""Countries whose Who's On First hierarchy, as Geocode.earth serves it, puts
+the suburb in ``locality`` and the city (the territorial authority) in
+``localadmin``: Petone is the ``locality`` and Lower Hutt the
+``localadmin``. Elsewhere, as in the United States, ``locality`` is the city
+and the suburb is a ``neighbourhood``."""
+
+
 def pelias(raw: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Pelias and Geocode.earth: GeoJSON feature ``properties``."""
+    """Pelias and Geocode.earth: GeoJSON feature ``properties``. Where
+    ``localadmin`` is the city (see :data:`_PELIAS_LOCALADMIN_IS_CITY`),
+    ``locality`` is read as the suburb."""
     props = raw.get("properties")
+    if _first(props, "country_code") in _PELIAS_LOCALADMIN_IS_CITY:
+        locality = _first(props, "neighbourhood", "locality")
+        city = _first(props, "localadmin", "county")
+    else:
+        locality = _first(props, "neighbourhood", "borough", "localadmin")
+        city = _first(props, "locality", "county")
     return {
         "house_number": _first(props, "housenumber"),
         "street": _first(props, "street"),
-        "locality": _first(props, "neighbourhood", "borough", "localadmin"),
-        "city": _first(props, "locality", "county"),
+        "locality": locality,
+        "city": city,
         "region": _first(props, "region"),
         "postcode": _first(props, "postalcode"),
         "country": _first(props, "country"),

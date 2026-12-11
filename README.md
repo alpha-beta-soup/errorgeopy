@@ -196,9 +196,10 @@ ArcGIS has an `Addr_type`, Google a `location_type`, Nominatim a
 | `REGION` | county, state, country |
 | `UNKNOWN` | the provider did not say, or errorgeopy cannot read it |
 
-Mappings for Nominatim, Photon, ArcGIS and GoogleV3 are tested against
-recorded responses; Pelias, Geocode.earth, OpenCage, HERE, MapBox and
-Geocodio follow their documentation. Anything else is `UNKNOWN`, and
+Mappings for Nominatim, Photon, ArcGIS, Geocode.earth (and so Pelias),
+OpenCage, HERE, MapBox and Geocodio are tested against responses recorded
+from the live services; GoogleV3 follows its documentation. Anything else is
+`UNKNOWN`, and
 `register_precision(name, func)` adds your own. ArcGIS only reports its
 `Addr_type` when asked, so the pool requests it unless you set `out_fields`
 yourself.
@@ -260,7 +261,9 @@ says what the cache may store of its answers: `full` (the default), `point`
 components) or `off`. The defaults follow the providers' published terms:
 ArcGIS forbids storing results unless the request pays for storage, so it is
 `off`; Google allows coordinates for 30 days, so it is `point` with a
-`max_age`; Nominatim asks that results be cached. Check the terms of each
+`max_age`; Mapbox forbids caching results from the temporary endpoint geopy
+uses, so it is `off`; HERE allows results for 30 days, so it is `full` with
+a `max_age`; Nominatim asks that results be cached. Check the terms of each
 provider you use before keeping a cache on disk, and override the default
 when your licence differs:
 

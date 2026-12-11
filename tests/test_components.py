@@ -1,5 +1,6 @@
 """Address component mappings, per provider, against recorded responses
-(Nominatim, Photon, ArcGIS) and documented response shapes (the rest)."""
+(Nominatim, Photon, ArcGIS) and documented response shapes (the rest, which
+are also checked against recorded responses in test_recorded.py)."""
 
 from __future__ import annotations
 

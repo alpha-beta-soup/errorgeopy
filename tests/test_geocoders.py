@@ -143,6 +143,11 @@ def test_cache_policy_defaults_follow_provider_terms():
         "max_age": 30 * 86400,
     }
     assert Geocoder("osm", {"geocoder": "ArcGIS"}).cache_policy["policy"] == "off"
+    assert Geocoder("MapBox", {"api_key": "k"}).cache_policy["policy"] == "off"
+    assert Geocoder("HereV7", {"apikey": "k"}).cache_policy == {
+        "policy": "full",
+        "max_age": 30 * 86400,
+    }
 
 
 def test_cache_policy_overrides():
