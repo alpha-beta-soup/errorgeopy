@@ -355,11 +355,35 @@ class CandidateCollection:
         same type (empty if the provider produced none)."""
         return self._new(c for c in self._candidates if c.provider == provider)
 
-    def first_choices(self: C) -> C:
-        """Each provider's top-ranked result only, as a collection of the
-        same type: one candidate per provider, which is the fair basis for
-        measuring disagreement when some providers return several results."""
-        return self._new(c for c in self._candidates if c.rank == 0)
+    def first_choices(self: C, precision: Precision | None = None) -> C:
+        """Each provider's best-ranked candidate in this collection, as a
+        collection of the same type: one candidate per provider, which is
+        the fair basis for measuring disagreement when some providers return
+        several results.
+
+        After a filter, this is each provider's best-ranked candidate that
+        passed it, so filters compose: ``result.confident(0.9).first_choices()``
+        is each provider's top confident answer, and a provider whose top
+        answer is not confident is represented by its next one.
+
+        Args:
+            precision: if given, each provider's best-ranked candidate of
+                exactly this precision, to compare like with like. For
+                "Petone", Photon ranks the railway station (a point) above
+                the suburb; ``first_choices(Precision.LOCALITY)`` takes the
+                suburb. A provider with no candidate of that precision is
+                left out. For a range, filter first:
+                ``result.at_most(Precision.STREET).first_choices()``.
+        """
+        best: dict[str, Candidate] = {}
+        for c in self._candidates:
+            if precision is not None and c.precision is not precision:
+                continue
+            current = best.get(c.provider)
+            if current is None or c.rank < current.rank:
+                best[c.provider] = c
+        chosen = {id(c) for c in best.values()}
+        return self._new(c for c in self._candidates if id(c) in chosen)
 
     @property
     def precisions(self) -> list[Precision]:
@@ -375,6 +399,20 @@ class CandidateCollection:
             result.at_least(Precision.STREET).mbc_radius
         """
         return self._new(c for c in self._candidates if c.precision >= precision)
+
+    def at_most(self: C, precision: Precision) -> C:
+        """The candidates located no more precisely than ``precision``, as a
+        collection of the same type: the counterpart of :meth:`at_least`.
+        Candidates of unknown precision are excluded. For example, the place
+        names among the answers, without streets or addresses::
+
+            result.at_most(Precision.LOCALITY).first_choices()
+        """
+        return self._new(
+            c
+            for c in self._candidates
+            if c.precision is not Precision.UNKNOWN and c.precision <= precision
+        )
 
     @property
     def confidences(self) -> list[float | None]:

@@ -398,3 +398,58 @@ def test_cluster_precision(high_street):
     feature = clusters.features()[0]
     assert feature["properties"]["precision"] == "street"
     assert "cluster" in feature["properties"]
+
+
+def petone() -> Geocode:
+    """Photon ranks Petone railway station above the suburb; Nominatim
+    answers with the suburb; ArcGIS with a street."""
+    rows = [
+        ("Photon", 0, P, "Petone railway station"),
+        ("Photon", 1, L, "Petone (suburb)"),
+        ("Photon", 2, P, "Petone ticket office"),
+        ("Nominatim", 0, L, "Petone (suburb)"),
+        ("ArcGIS", 0, S, "Petone Esplanade"),
+        ("ArcGIS", 1, U, "somewhere"),
+    ]
+    return Geocode(
+        [
+            replace(make_candidate(name, -41.22, 174.87, provider, rank), precision=p)
+            for provider, rank, p, name in rows
+        ]
+    )
+
+
+def test_first_choices_by_precision():
+    g = petone()
+    assert g.first_choices().addresses == [
+        "Petone railway station",
+        "Petone (suburb)",
+        "Petone Esplanade",
+    ]
+    suburbs = g.first_choices(Precision.LOCALITY)
+    assert suburbs.providers == ["Photon", "Nominatim"], "ArcGIS has no locality"
+    assert suburbs.addresses == ["Petone (suburb)", "Petone (suburb)"]
+    assert [c.rank for c in suburbs] == [1, 0]
+    assert g.first_choices(Precision.POINT).addresses == ["Petone railway station"]
+    assert len(g.first_choices(Precision.REGION)) == 0
+    assert isinstance(suburbs, Geocode)
+
+
+def test_first_choices_after_a_filter_takes_the_best_survivor():
+    # Photon's top answer is a point; filtering it out leaves the suburb as
+    # Photon's first choice rather than dropping Photon.
+    g = petone().at_most(Precision.LOCALITY).first_choices()
+    assert g.providers == ["Photon", "Nominatim"]
+    assert [c.rank for c in g] == [1, 0]
+
+
+def test_at_most():
+    g = petone()
+    assert len(g.at_most(Precision.POINT)) == 5, "everything but unknown"
+    assert g.at_most(Precision.STREET).addresses == [
+        "Petone (suburb)",
+        "Petone (suburb)",
+        "Petone Esplanade",
+    ]
+    assert len(g.at_most(Precision.UNKNOWN)) == 0
+    assert isinstance(g.at_most(Precision.STREET), Geocode)

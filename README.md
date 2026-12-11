@@ -221,11 +221,14 @@ left:
 
 ```python
 result.by_provider("ArcGIS")  # one provider's answers
-result.first_choices()  # each provider's top-ranked answer only
+result.first_choices()  # each provider's best-ranked answer only
 result.at_least(Precision.STREET)  # drop suburb-level and vaguer answers
+result.at_most(Precision.LOCALITY)  # drop streets and addresses
 
-# Disagreement among the providers' confident first choices, one vote each:
-confident = result.first_choices().at_least(Precision.INTERPOLATED)
+# Disagreement among the providers' precise first choices, one vote each.
+# Filter first: each provider is then represented by its best answer that
+# passes, rather than dropped when its top answer does not.
+confident = result.at_least(Precision.INTERPOLATED).first_choices()
 confident.mbc_radius
 confident.agreement(250)
 confident.clusters()
@@ -235,8 +238,19 @@ best = result.clusters()[0]
 best.members.at_least(Precision.POINT).centroid
 ```
 
+To compare like with like, `first_choices(precision)` takes each provider's
+best-ranked answer of exactly that precision. For "Petone", Photon ranks
+Petone railway station above the suburb, so its first choice is a point
+while everyone else's is the suburb:
+
+```python
+result = pool.geocode("Petone")
+result.first_choices().agreement(1000)  # 0.62; Photon's is the station
+result.first_choices(Precision.LOCALITY).agreement(1000)  # 0.75; its suburb
+```
+
 The same holds for reverse geocoding: `dedupe()`, `by_provider()`,
-`first_choices()` and `at_least()` all return a `ReverseGeocode`, so
+`first_choices()`, `at_least()` and `at_most()` all return a `ReverseGeocode`, so
 `result.dedupe().extract(...)` and `result.at_least(Precision.POINT).addresses`
 both work.
 

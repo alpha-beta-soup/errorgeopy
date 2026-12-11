@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 import json
@@ -275,3 +276,27 @@ def test_module_entry_point() -> None:
         [sys.executable, "-m", "errorgeopy"], capture_output=True, text=True
     )
     assert result.returncode == 2 and "usage:" in result.stderr
+
+
+def test_first_applies_after_the_filters() -> None:
+    from dataclasses import replace
+
+    from errorgeopy import Geocode, Precision
+    from errorgeopy.cli import _view
+
+    from .conftest import make_candidate
+
+    # Photon's top answer is a street; its second, an address point.
+    street = make_candidate("street", 0, 0, "Photon", 0)
+    point = make_candidate("point", 0, 0, "Photon", 1)
+    g = Geocode(
+        [
+            replace(street, precision=Precision.STREET),
+            replace(point, precision=Precision.POINT),
+        ]
+    )
+    args = argparse.Namespace(first=True, at_least=None, confident=None)
+    assert _view(g, args).addresses == ["street"]
+    # --first --at-least point: Photon's best point, not nothing.
+    args.at_least = Precision.POINT
+    assert _view(g, args).addresses == ["point"]

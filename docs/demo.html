@@ -109,7 +109,7 @@
       </div>
     </div>
     <div class="toggle">
-      <label title="Keep only the first (highest-ranked) candidate from each provider, as Geocode.first_choices() does. Every statistic and the map then describe one answer per provider."><input id="first" type="checkbox"> First choice from each provider only &#9432;</label>
+      <label title="Keep only the best-ranked candidate from each provider (after the confidence filter), as Geocode.first_choices() does. Every statistic and the map then describe one answer per provider."><input id="first" type="checkbox"> First choice from each provider only &#9432;</label>
     </div>
     <div class="control">
       <label for="confidence" title="Keep only candidates whose provider reports a match confidence at or above this score, as Geocode.confident() does. Providers that report no score (Nominatim, Photon, Google) are dropped while this is on, so it is off by default."><input id="confident" type="checkbox"> Require match confidence &#9432;</label><output id="confidence-out">50%</output>

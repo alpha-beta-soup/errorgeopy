@@ -142,7 +142,10 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument(
             "--first",
             action="store_true",
-            help="keep only each provider's first choice",
+            help=(
+                "keep only each provider's best-ranked answer that passes "
+                "--at-least and --confident"
+            ),
         )
         sub.add_argument(
             "--at-least",
@@ -307,13 +310,14 @@ def _point(text: str) -> GeopyPoint:
 
 
 def _view(result: Any, args: argparse.Namespace) -> Any:
-    """``result`` narrowed by ``--first``, ``--at-least`` and ``--confident``."""
-    if args.first:
-        result = result.first_choices()
+    """``result`` narrowed by ``--at-least`` and ``--confident``, then by
+    ``--first``: each provider's best-ranked answer that passes the filters."""
     if args.at_least is not None:
         result = result.at_least(args.at_least)
     if args.confident is not None:
         result = result.confident(args.confident)
+    if args.first:
+        result = result.first_choices()
     return result
 
 

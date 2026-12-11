@@ -239,10 +239,10 @@ def geocode_payload(
     many candidates each contributes (see :meth:`Demo.geocode`)."""
     result, caught = demo.geocode(query, providers, counts)
     scored = sum(c is not None for c in result.confidences)
-    if first:
-        result = result.first_choices()
     if min_confidence is not None:
         result = result.confident(min_confidence)
+    if first:
+        result = result.first_choices()
     if method == "hierarchical":
         clusters = result.clusters("hierarchical", distance=epsilon)
     else:
