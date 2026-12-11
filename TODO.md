@@ -5,7 +5,13 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-Nothing queued.
+Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
+
+- [ ] Silent providers: record which providers were asked, returned no match, or failed (and a response rate) on `Geocode`/`ReverseGeocode`, through views, GeoJSON and the CLI summary. Today a query only one of five providers answered can score perfect agreement.
+- [ ] Batch report: per provider across many results, its no-match rate, typical distance from the medoid, how often it is the odd one out, its precision mix. With a CLI triage filter (`--worse-than contradiction>0.3`) that writes only the queries needing a person.
+- [ ] ArcGIS reverse reports the point asked about as its answer's position (0 m displacement at most points), so `displacements` and `nearest` say nothing about it. Check whether its raw response holds the matched address's own location.
+- [ ] Shapes across the 180° meridian: distances are right, but WGS84 hulls and circles are not split there.
+- [ ] Maybe: `dissent()` (how measures change leaving each provider out); free official geocoders geopy wraps (BANFrance, DataBC); a demo tab for a pasted batch.
 
 ## Housekeeping
 
@@ -15,6 +21,8 @@ Nothing queued.
       branch and re-add the GitHub webhook. (On hold.)
 
 ## Not doing
+
+- **Normalising provider strings.** No abbreviation expansion ("St James St" defeats any rule), no diacritic folding: how providers write an address is part of what errorgeopy measures. Only lower-casing and punctuation-as-separator, which `extract(processor=None)` turns off.
 
 - **libpostal fallback for components.** Every built-in provider has a
   structured components mapping, so parsing address strings would help
