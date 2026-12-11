@@ -52,7 +52,8 @@ pip install "errorgeopy[countries]"   # adds pycountry, for country and region c
 A small interactive demo serves a local web page with a tab for each
 direction. Forward: geocode whatever you type across the free providers and
 map the disagreement, every candidate coloured by provider, the medoid, the
-bounding circle, agreement by address part, and the agreement score and
+bounding circle, hull, covariance ellipse, medoid circle and providers'
+boxes (each switched on and off under the map), agreement by address part, and the agreement score and
 DBSCAN clusters recomputed as you drag two sliders. Reverse: click the map
 and see where each provider placed its answer, how far it moved from the
 point you asked about, the bounding circle and medoid of the answers, and
@@ -128,6 +129,7 @@ result.clusters().to_geojson()  # ... plus a cluster label per feature
 result.to_geodataframe()  # the same as a GeoDataFrame, with the geopandas extra
 result.explore()  # a folium map to eyeball it, with the map extra; .save("map.html")
 result.clusters().explore()  # ... coloured by cluster
+result.explore(boxes=False)  # layers: hull, circle, ellipse, medoid_circle, boxes
 ```
 
 A saved map opened straight from disk shows "access blocked" tiles, because

@@ -1,4 +1,10 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - explore() draws the covariance ellipse (95%), the medoid circle (75%)
+    and, as a layer switched off at first, each provider's bounding box;
+    ellipse=, medoid_circle= and boxes= turn them off. A bounding circle,
+    ellipse or medoid circle with a radius over 2,500 km
+    (MAX_SHAPE_RADIUS) is listed as too large to draw instead of being
+    drawn distorted. The demo shows the same shapes, each with a checkbox.
   - first_choices() is each provider's best-ranked candidate in the
     collection, not only rank 0, so it composes after a filter:
     at_least(...).first_choices() keeps a provider whose top answer fails

@@ -485,6 +485,9 @@ class CandidateCollection:
         tiles: str | None = _utils.DEFAULT_TILES,
         hull: bool = True,
         circle: bool = True,
+        ellipse: bool = True,
+        medoid_circle: bool = True,
+        boxes: bool = True,
         m: folium.Map | None = None,
     ) -> folium.Map:
         """A ``folium.Map`` of the candidates coloured by provider, with the
@@ -504,6 +507,9 @@ class CandidateCollection:
             tiles=tiles,
             hull=hull,
             circle=circle,
+            ellipse=ellipse,
+            medoid_circle=medoid_circle,
+            boxes=boxes,
             m=m,
         )
 

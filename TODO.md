@@ -5,12 +5,13 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-- [ ] **Draw the newer shapes.** Covariance ellipse, medoid circle and
-      provider boxes in `explore()` and on the demo map; computed, never
-      drawn.
-- [ ] **Geocode.earth's UK region.** Who's On First puts London as the
-      `region` and England as the `macroregion`; read the macroregion as the
-      region for GB, so it agrees with every other provider (`GB-ENG`).
+- [ ] **Investigate region levels across providers.** Geocode.earth (Who's
+      On First) gives London as the `region` and England as the
+      `macroregion`; everyone else gives England. London is a region in
+      England's own sense (one of nine), England a constituent country of
+      the UK, and ISO 3166-2:GB has England but no Greater London. Survey
+      other countries with layered regions (Spain, France, Italy) before
+      deciding what `region` should mean.
 - [ ] **libpostal fallback for components.** `Candidate.components` comes
       from providers' structured responses; parse the address string with
       libpostal (pypostal) for providers that return only a string, behind an
@@ -27,6 +28,9 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Done
 
+- [x] Covariance ellipse, medoid circle and provider boxes drawn in
+      `explore()` (layers) and the demo (checkboxes); shapes over 2,500 km
+      across are listed as too large rather than drawn.
 - [x] `first_choices(precision)`; first choices compose after filters;
       `at_most()`; CLI `--precision` and `--at-most`.
 - [x] Claimed radius is at least `TYPICAL_RADII` for the precision, so an

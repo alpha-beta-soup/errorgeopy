@@ -1,6 +1,7 @@
 """A map of a result, for eyeballing it: every candidate coloured by provider
-(or by cluster), the medoid ringed, the minimum bounding circle and convex
-hull outlined and, for a reverse result, the point that was asked about
+(or by cluster), the medoid ringed, the minimum bounding circle, convex
+hull, covariance ellipse and medoid circle outlined, the providers' own
+bounding boxes a layer away and, for a reverse result, the point that was asked about
 with a line to each answer. Built with `folium`_, so it renders inline in a
 Jupyter notebook and saves to a standalone HTML page with ``.save()``.
 
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
 else:
     folium = _utils.optional_import("folium", "map")
 
-__all__ = ["explore", "COLOURS", "NOISE_COLOUR", "TILES"]
+__all__ = ["explore", "COLOURS", "NOISE_COLOUR", "TILES", "MAX_SHAPE_RADIUS"]
 
 COLOURS: tuple[str, ...] = (
     "#d7301f",
@@ -52,6 +53,7 @@ NOISE_COLOUR = "#999999"
 """The marker colour of candidates in no cluster (label ``-1``)."""
 
 HULL_COLOUR = "#1f78b4"
+ELLIPSE_COLOUR = "#6a3d9a"
 MEDOID_COLOUR = "#222222"
 QUERY_COLOUR = "#000000"
 
@@ -60,6 +62,13 @@ TILES: str | None = _utils.DEFAULT_TILES
 stand out. Any tile set folium knows by name, or a tile URL template; None
 for none. OpenStreetMap's tiles need a Referer, which a page opened from
 disk does not send: serve a saved map, or view it in a notebook."""
+
+MAX_SHAPE_RADIUS = 2_500_000.0
+"""The largest bounding circle, ellipse semi-major axis or medoid circle
+drawn, in metres. The shapes are built in a projection centred on the
+candidates and come apart when turned back into longitude and latitude at
+continental scale, so a shape larger than this (an answer on the wrong
+continent) is listed in the layer control as too large, not drawn."""
 
 GREYSCALE_CSS = "<style>.leaflet-tile-pane{filter:grayscale(1)}</style>"
 
@@ -73,6 +82,9 @@ def explore(
     tiles: str | None = TILES,
     hull: bool = True,
     circle: bool = True,
+    ellipse: bool = True,
+    medoid_circle: bool = True,
+    boxes: bool = True,
     m: folium.Map | None = None,
 ) -> folium.Map:
     """A ``folium.Map`` of the candidates. Markers are coloured by provider,
@@ -85,6 +97,20 @@ def explore(
     - ``Bounding circle``: the minimum bounding circle (two or more
       candidates), dashed.
     - ``Convex hull``: three or more candidates.
+    - ``Ellipse (95%)``: the covariance ellipse
+      (:meth:`~errorgeopy.CandidateCollection.ellipse`), three or more
+      candidates, which shows the direction the answers spread in.
+    - ``Medoid circle (75%)``: the circle about the medoid that takes in
+      three quarters of the candidates
+      (:meth:`~errorgeopy.CandidateCollection.medoid_circle`), which
+      outliers cannot stretch.
+    - A shape larger than :data:`MAX_SHAPE_RADIUS` (an answer on another
+      continent) is not drawn: the layer control lists it as too large.
+      Filter the outlier out first, for example with
+      ``result.clusters()[0].members.explore()``.
+    - ``Provider boxes``: each candidate's :attr:`~errorgeopy.Candidate.bbox`
+      in its marker's colour; hidden until switched on in the layer
+      control, since many answers make many boxes.
     - ``Query``: for a :class:`~errorgeopy.ReverseGeocode` with a point as
       its query, the point and a dashed line to each candidate.
     - ``Candidates`` and ``Medoid``.
@@ -103,6 +129,9 @@ def explore(
             greyscale (:data:`TILES`).
         hull: draw the convex hull.
         circle: draw the minimum bounding circle.
+        ellipse: draw the covariance ellipse.
+        medoid_circle: draw the medoid circle.
+        boxes: add the providers' boxes (as a hidden layer).
         m: an existing map to draw on, instead of making one; then no layer
             control or legend is added, the view is left alone and the
             basemap is not greyed.
@@ -123,7 +152,11 @@ def explore(
     distances, distance_from = _distances(collection)
     query_point = _query_point(collection)
 
-    if circle and collection.mbc is not None and not collection.mbc.is_empty:
+    too_large: list[str] = []
+    mbc_radius = collection.mbc_radius
+    if circle and mbc_radius is not None and mbc_radius > MAX_SHAPE_RADIUS:
+        too_large.append("Bounding circle")
+    elif circle and collection.mbc is not None and not collection.mbc.is_empty:
         _geometry_layer(
             m,
             "Bounding circle",
@@ -148,6 +181,66 @@ def explore(
                 "fillOpacity": 0.18,
             },
         )
+    if ellipse:
+        shape = collection.ellipse()
+        axes = collection.ellipse_axes()
+        if axes is not None and axes.semi_major > MAX_SHAPE_RADIUS:
+            too_large.append("Ellipse (95%)")
+        elif shape is not None and not shape.is_empty:
+            _geometry_layer(
+                m,
+                "Ellipse (95%)",
+                shape,
+                {
+                    "color": ELLIPSE_COLOUR,
+                    "weight": 2,
+                    "fillColor": ELLIPSE_COLOUR,
+                    "fillOpacity": 0.05,
+                },
+                tooltip=None
+                if axes is None
+                else (
+                    f"95% ellipse: {_metres(axes.semi_major)} by "
+                    f"{_metres(axes.semi_minor)} (semi-axes), "
+                    f"bearing {axes.bearing:.0f}°"
+                ),
+            )
+    if medoid_circle:
+        shape = collection.medoid_circle()
+        radius = collection.medoid_radius()
+        if radius is not None and radius > MAX_SHAPE_RADIUS:
+            too_large.append("Medoid circle (75%)")
+        elif shape is not None and not shape.is_empty and radius is not None:
+            _geometry_layer(
+                m,
+                "Medoid circle (75%)",
+                shape,
+                {
+                    "color": MEDOID_COLOUR,
+                    "weight": 1.5,
+                    "dashArray": "2 4",
+                    "fill": False,
+                },
+                tooltip=f"75% of answers within {_metres(radius)} of the medoid",
+            )
+    if boxes and any(c.bbox is not None for c in candidates):
+        group = folium.FeatureGroup(name="Provider boxes", show=False)
+        for candidate, colour in zip(candidates, colours):
+            if candidate.bbox is None:
+                continue
+            west, south, east, north = candidate.bbox
+            folium.Rectangle(
+                bounds=[[south, west], [north, east]],
+                color=colour,
+                weight=1.5,
+                fill=True,
+                fill_color=colour,
+                fill_opacity=0.04,
+                tooltip=escape(
+                    f"{candidate.provider} #{candidate.rank}: the box it sent"
+                ),
+            ).add_to(group)
+        group.add_to(m)
     if query_point is not None:
         group = folium.FeatureGroup(name="Query")
         for candidate, colour, metres in zip(candidates, colours, distances):
@@ -203,6 +296,12 @@ def explore(
             tooltip=escape(f"medoid: {medoid.provider}, {medoid.address}"),
         ).add_to(ring)
         ring.add_to(m)
+
+    for name in too_large:
+        # An empty layer, so the control says why the shape is missing.
+        folium.FeatureGroup(
+            name=f"{name}: too large to draw", show=False, control=True
+        ).add_to(m)
 
     if own_map:
         _fit(m, [_latlon(c) for c in candidates], query_point)
@@ -297,11 +396,17 @@ def _popup(
 
 
 def _geometry_layer(
-    m: folium.Map, name: str, geometry: Any, style: dict[str, str | float]
+    m: folium.Map,
+    name: str,
+    geometry: Any,
+    style: dict[str, str | float | bool],
+    tooltip: str | None = None,
 ) -> None:
     group = folium.FeatureGroup(name=name)
     folium.GeoJson(
-        geometry.__geo_interface__, style_function=lambda _feature: dict(style)
+        geometry.__geo_interface__,
+        style_function=lambda _feature: dict(style),
+        tooltip=tooltip,
     ).add_to(group)
     group.add_to(m)
 

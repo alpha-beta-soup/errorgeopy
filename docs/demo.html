@@ -48,6 +48,10 @@
   .toggle { display: flex; gap: 10px; font-size: 13px; color: var(--muted); }
   .toggle label { cursor: pointer; }
   .toggle input[type=checkbox] { vertical-align: -1px; }
+  #shapes { flex-wrap: wrap; row-gap: 2px; margin-top: 4px; }
+  #shapes label { white-space: nowrap; }
+  #shapes-note { flex-basis: 100%; margin: 2px 0 0; }
+  #shapes-note:empty { display: none; }
   .note { color: #92400e; background: #fffbeb; border-radius: 6px; padding: 6px 10px; margin: 8px 0; font-size: 13px; white-space: pre-wrap; }
   .note.error { color: #991b1b; background: #fef2f2; }
   .hint { color: var(--muted); font-size: 12px; }
@@ -131,6 +135,15 @@
       <label><input type="radio" name="colour" value="cluster"> cluster</label>
       <label><input type="radio" name="colour" value="confidence"> confidence</label>
     </div>
+    <div class="toggle" id="shapes" hidden>
+      Show
+      <label title="The smallest circle that holds every answer, as Geocode.mbc. One far-off answer sets its size."><input type="checkbox" data-layer="mbc" checked> bounding circle</label>
+      <label title="The smallest convex shape that holds every answer, as Geocode.convex_hull."><input type="checkbox" data-layer="hull" checked> hull</label>
+      <label title="The covariance ellipse holding 95% of a normal spread of the answers, as Geocode.ellipse(0.95). Its long axis is the direction they disagree in, for example along a street."><input type="checkbox" data-layer="ellipse" checked> ellipse</label>
+      <label title="The circle about the medoid that holds 75% of the answers, as Geocode.medoid_circle(0.75). Outliers beyond it cannot stretch it."><input type="checkbox" data-layer="medoidCircle" checked> medoid circle</label>
+      <label title="The bounding box each provider sent with its answer, in the answer's colour, as Candidate.bbox. Some are the matched place's extent, others a map view around it."><input type="checkbox" data-layer="boxes"> provider boxes</label>
+      <span class="hint" id="shapes-note"></span>
+    </div>
     <p class="hint" id="cluster-legend" hidden><span class="dot-inline" style="background:#fff;box-shadow:inset 0 0 0 1.5px #4b5563"></span> </p>
     <p class="hint" id="confidence-legend" hidden>Match confidence: <span class="ramp"></span> low to high · <span class="dot-inline" style="background:#9ca3af"></span> none reported</p>
     <div id="components"></div>
@@ -189,7 +202,11 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 }).addTo(map);
 const forwardLayers = L.layerGroup().addTo(map);
 const reverseLayers = L.layerGroup();
-const layers = { hull: L.layerGroup().addTo(forwardLayers), mbc: L.layerGroup().addTo(forwardLayers), points: L.layerGroup().addTo(forwardLayers) };
+const layers = { boxes: L.layerGroup(), hull: L.layerGroup(), mbc: L.layerGroup(), ellipse: L.layerGroup(), medoidCircle: L.layerGroup(), points: L.layerGroup() };
+// Added in this order, so the points stay on top; a shape's checkbox takes
+// its layer off the map and puts it back.
+Object.values(layers).forEach(layer => layer.addTo(forwardLayers));
+const SHAPE_NAMES = { mbc: "bounding circle", ellipse: "ellipse", medoidCircle: "medoid circle" };
 
 let tab = "forward";
 let current = null;          // last forward payload
@@ -427,9 +444,25 @@ function render() {
   $("s-radius").textContent = fmtMetres(d.mbc_radius);
   $("scored").textContent = d.scored ? `${d.scored} candidate${d.scored === 1 ? "" : "s"} came with a match score; the rest are from providers that report none.` : "No provider reported a match score for this query.";
 
-  layers.hull.clearLayers(); layers.mbc.clearLayers(); layers.points.clearLayers();
+  Object.values(layers).forEach(layer => layer.clearLayers());
+  $("shapes").hidden = false;
   if (d.convex_hull) L.geoJSON(d.convex_hull, { style: { color: "#374151", weight: 1, fillOpacity: .06 } }).addTo(layers.hull);
-  if (d.mbc) L.geoJSON(d.mbc, { style: { color: "#374151", weight: 1, dashArray: "4 4", fill: false } }).addTo(layers.mbc);
+  const drawable = g => g && !g.too_large;
+  if (drawable(d.mbc)) L.geoJSON(d.mbc, { style: { color: "#374151", weight: 1, dashArray: "4 4", fill: false } }).addTo(layers.mbc);
+  if (drawable(d.ellipse)) {
+    const a = d.ellipse_axes;
+    L.geoJSON(d.ellipse, { style: { color: "#6a3d9a", weight: 2, fillColor: "#6a3d9a", fillOpacity: .05 } })
+      .bindTooltip(`95% ellipse: ${fmtMetres(a.semi_major)} by ${fmtMetres(a.semi_minor)} (semi-axes), bearing ${Math.round(a.bearing)}°`).addTo(layers.ellipse);
+  }
+  if (drawable(d.medoid_circle)) {
+    L.geoJSON(d.medoid_circle, { style: { color: "#111", weight: 1.5, dashArray: "2 4", fill: false } })
+      .bindTooltip(`75% of answers within ${fmtMetres(d.medoid_radius)} of the medoid`).addTo(layers.medoidCircle);
+  }
+  const tooLarge = Object.entries(SHAPE_NAMES).filter(([key]) => {
+    const g = d[{ mbc: "mbc", ellipse: "ellipse", medoidCircle: "medoid_circle" }[key]];
+    return g && g.too_large;
+  }).map(([, name]) => name);
+  $("shapes-note").textContent = tooLarge.length ? `Not drawn, too large for the map (an answer on another continent?): ${tooLarge.join(", ")}.` : "";
 
   assignColours(d.providers);
   const list = $("candidates");
@@ -444,6 +477,11 @@ function render() {
     const marker = L.circleMarker([lat, lon], { radius: 8, color: isMedoid ? "#111" : ringFor(colour, "#fff"), weight: isMedoid ? 3 : 1.5, fillColor: colour, fillOpacity: .9 })
       .bindTooltip(`<b>${p.provider}</b> #${p.rank} · ${p.precision}${p.confidence == null ? "" : ` · ${Math.round(p.confidence * 100)}% sure`}<br>${p.address}`);
     (colour === LONE ? lone : coloured).push(marker);
+    if (p.bbox) {
+      const [w, s, e, n] = p.bbox, edge = ringFor(colour, colour);
+      L.rectangle([[s, w], [n, e]], { color: edge, weight: 1.5, fillColor: edge, fillOpacity: .04 })
+        .bindTooltip(`<b>${p.provider}</b> #${p.rank}: the box it sent`).addTo(layers.boxes);
+    }
     const li = document.createElement("li");
     if (isMedoid) li.className = "medoid";
     li.innerHTML = `<span class="dot" style="background:${colour}${colour === LONE ? ";box-shadow:inset 0 0 0 1.5px " + LONE_RING : ""}"></span><div>
@@ -563,6 +601,16 @@ $("r-distance").addEventListener("input", () => {
   timer = setTimeout(() => lastClick && reverse(lastClick), 250);
 });
 document.querySelectorAll("input[name=colour]").forEach(r => r.addEventListener("change", render));
+document.querySelectorAll("#shapes input[data-layer]").forEach(box => {
+  const layer = layers[box.dataset.layer];
+  const apply = () => box.checked ? forwardLayers.addLayer(layer) : forwardLayers.removeLayer(layer);
+  apply();
+  box.addEventListener("change", () => {
+    apply();
+    // Re-adding a layer puts it on top; keep the answers above the shapes.
+    if (box.checked) { forwardLayers.removeLayer(layers.points); forwardLayers.addLayer(layers.points); }
+  });
+});
 $("first").addEventListener("change", () => current && geocode());
 document.querySelectorAll("input[name=method]").forEach(r => r.addEventListener("change", () => {
   const h = r.value === "hierarchical";

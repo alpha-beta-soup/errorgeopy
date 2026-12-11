@@ -250,3 +250,24 @@ def test_http_api(server: str) -> None:
     assert status == 200 and payload["providers"] == ["B"]
     status, payload = _get(server + "/api/geocode?q=q&counts=" + "%7B%22A%22%3A0%7D")
     assert status == 400 and "counts" in payload["error"]
+
+
+def test_geocode_payload_shapes(demo: Any, demo_module: ModuleType) -> None:
+    payload = demo_module.geocode_payload(
+        demo, "q", 1000, 1000, False, None, providers=["A", "B", "C"]
+    )
+    # The fakes lie on three meridians, a degree of latitude apart at most.
+    assert payload["ellipse"]["type"] == "Polygon"
+    assert set(payload["ellipse_axes"]) == {"semi_major", "semi_minor", "bearing"}
+    assert payload["medoid_circle"]["type"] == "Polygon"
+    assert payload["medoid_radius"] > 0
+    assert payload["mbc"]["type"] == "Polygon"
+    # The fakes send no boxes.
+    assert all(
+        f["properties"]["bbox"] is None for f in payload["candidates"]["features"]
+    )
+
+
+def test_shapes_too_large_to_draw(demo_module: ModuleType) -> None:
+    assert demo_module.shape(None, 3_000_000.0) == {"too_large": 3_000_000.0}
+    assert demo_module.shape(None, 10.0) is None

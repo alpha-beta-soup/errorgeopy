@@ -91,6 +91,20 @@ def geometry(geom: BaseGeometry | None) -> Payload | None:
     return None if geom is None or geom.is_empty else dict(mapping(geom))
 
 
+MAX_SHAPE_RADIUS = 2_500_000.0
+"""Shapes larger than this (metres) are not sent: built in a projection
+centred on the answers, they come apart at continental scale. As
+``errorgeopy.explore.MAX_SHAPE_RADIUS``, which needs folium to import."""
+
+
+def shape(geom: BaseGeometry | None, radius: float | None) -> Payload | None:
+    """``geometry(geom)``, or ``{"too_large": radius}`` for a shape too
+    large to draw."""
+    if radius is not None and radius > MAX_SHAPE_RADIUS:
+        return {"too_large": radius}
+    return geometry(geom)
+
+
 class Demo:
     """A pool, asked one provider at a time, plus the answers it has already
     produced, so that switching providers on and off, changing how many
@@ -248,9 +262,12 @@ def geocode_payload(
     else:
         clusters = result.clusters(epsilon=epsilon)
     features = clusters.features()
-    for feature, metres in zip(features, result.medoid_distances):
+    for feature, metres, bbox in zip(features, result.medoid_distances, result.bboxes):
         feature["properties"]["medoid_distance"] = round(metres)
+        feature["properties"]["bbox"] = None if bbox is None else list(bbox)
     medoid = result.medoid
+    axes = result.ellipse_axes()
+    medoid_radius = result.medoid_radius()
     return {
         "query": query,
         "scored": scored,
@@ -274,8 +291,12 @@ def geocode_payload(
             [a, b, round(metres)] for (a, b), metres in result.join_distances().items()
         ],
         "mbc_radius": result.mbc_radius,
-        "mbc": geometry(result.mbc),
+        "mbc": shape(result.mbc, result.mbc_radius),
         "convex_hull": geometry(result.convex_hull),
+        "ellipse": shape(result.ellipse(), None if axes is None else axes.semi_major),
+        "ellipse_axes": None if axes is None else axes._asdict(),
+        "medoid_circle": shape(result.medoid_circle(), medoid_radius),
+        "medoid_radius": medoid_radius,
         "medoid": None if medoid is None else medoid.feature(),
         "returned": demo.returned("geocode", query),
         "warnings": caught,
