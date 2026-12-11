@@ -11,7 +11,7 @@ __version__ = "2.0.0"
 from errorgeopy._geometry import Ellipse  # noqa: E402
 from errorgeopy.bbox import BBox, bbox_of, register_bbox  # noqa: E402
 from errorgeopy.cache import Cache  # noqa: E402
-from errorgeopy.candidate import Candidate, CandidateCollection  # noqa: E402
+from errorgeopy.candidate import Candidate, CandidateCollection, Dissent  # noqa: E402
 from errorgeopy.components import (  # noqa: E402
     COMPARED_COMPONENTS,
     COMPONENTS,
@@ -56,6 +56,7 @@ __all__ = [
     "Cluster",
     "ClusterMethod",
     "ConfigError",
+    "Dissent",
     "Ellipse",
     "Geocode",
     "GeocodeClusters",

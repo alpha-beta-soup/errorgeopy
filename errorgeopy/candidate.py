@@ -288,6 +288,34 @@ def coerce_candidates(candidates: CandidatesLike) -> list[Candidate]:
     return result
 
 
+@dataclass(frozen=True)
+class Dissent:
+    """How the measures of disagreement change when one provider's
+    candidates are left out of a collection, as returned by
+    :meth:`CandidateCollection.dissent`. Each change is signed so that a
+    positive value means the rest agree better without the provider: it was
+    pulling against them. Each is None where the measure is undefined with
+    or without the provider (for example, fewer than two candidates left).
+
+    Attributes:
+        provider: the provider left out.
+        removed: how many candidates it had in the collection.
+        mbc_shrink: how much smaller :attr:`~CandidateCollection.mbc_radius`
+            is without it, in metres.
+        agreement_gain: how much higher
+            :meth:`~CandidateCollection.agreement` is without it, at the
+            distance given to :meth:`~CandidateCollection.dissent`.
+        contradiction_drop: how much lower
+            :meth:`~CandidateCollection.contradiction` is without it.
+    """
+
+    provider: str
+    removed: int
+    mbc_shrink: float | None
+    agreement_gain: float | None
+    contradiction_drop: float | None
+
+
 class CandidateCollection:
     """An ordered collection of :class:`Candidate` objects: the answers of
     several providers to one query. Iterating yields candidates. The base of
@@ -651,11 +679,20 @@ class CandidateCollection:
         """The index of the :attr:`medoid`; the collection must not be
         empty."""
         if "medoid" not in self._cache:
-            xy = self._projected_xy()
-            totals = np.sqrt(((xy[:, None, :] - xy[None, :, :]) ** 2).sum(-1)).sum(1)
-            self._cache["medoid"] = int(np.argmin(totals))
+            self._cache["medoid"] = int(np.argmin(self._distances().sum(1)))
         index: int = self._cache["medoid"]
         return index
+
+    def _distances(self) -> NDArray[np.float64]:
+        """The ``(n, n)`` matrix of distances in metres between candidates,
+        in the local projection."""
+        if "distances" not in self._cache:
+            xy = self._projected_xy()
+            self._cache["distances"] = np.hypot(
+                *(xy[:, None, :] - xy[None, :, :]).transpose(2, 0, 1)
+            )
+        distances: NDArray[np.float64] = self._cache["distances"]
+        return distances
 
     @property
     def medoid_distances(self) -> list[float]:
@@ -919,8 +956,7 @@ class CandidateCollection:
         n = len(self._candidates)
         if n == 0:
             return np.zeros((0, 0))
-        xy = self._projected_xy()
-        distances = np.hypot(*(xy[:, None, :] - xy[None, :, :]).transpose(2, 0, 1))
+        distances = self._distances()
         radii = np.array(
             [np.nan if r is None else r for r in self.claimed_radii(typical)]
         )
@@ -951,12 +987,7 @@ class CandidateCollection:
         Args:
             typical: as for :meth:`claimed_radii`.
         """
-        ratios = self.displacement_ratios(typical)
-        pairs = ratios[np.triu_indices(len(ratios), k=1)]
-        pairs = pairs[~np.isnan(pairs)]
-        if len(pairs) == 0:
-            return None
-        return float(np.mean(pairs > 1))
+        return _share_contradicting(self.displacement_ratios(typical))
 
     @property
     def bbox_union(self) -> BaseGeometry | None:
@@ -975,6 +1006,140 @@ class CandidateCollection:
         """
         count = sum(b is not None for b in self.bboxes)
         return None if count == 0 else self.bbox_coverage(count)
+
+    # ------------------------------------------------------------------ #
+    # Leaving each provider out
+    # ------------------------------------------------------------------ #
+
+    def _without_each_provider(self) -> dict[str, NDArray[np.bool_]]:
+        """For each provider, a mask of the candidates left without it."""
+        return {
+            provider: np.array(
+                [c.provider != provider for c in self._candidates], dtype=bool
+            )
+            for provider in self.providers
+        }
+
+    def _mbc_shrinks(self) -> dict[str, float | None]:
+        """For each provider, how much :attr:`mbc_radius` shrinks without
+        it, in metres; None with fewer than two candidates either way."""
+        if "mbc_shrinks" not in self._cache:
+            full = self.mbc_radius
+            points = self._projected_points()
+            shrinks: dict[str, float | None] = {}
+            for provider, keep in self._without_each_provider().items():
+                rest = [p for p, k in zip(points, keep) if k]
+                if full is None or len(rest) < 2:
+                    shrinks[provider] = None
+                else:
+                    radius = shapely.minimum_bounding_radius(MultiPoint(rest))
+                    shrinks[provider] = max(0.0, full - float(radius))
+            self._cache["mbc_shrinks"] = shrinks
+        result: dict[str, float | None] = self._cache["mbc_shrinks"]
+        return result
+
+    def dissent(
+        self,
+        distance: float = 1000.0,
+        typical: Mapping[Precision, float] | None = TYPICAL_RADII,
+    ) -> dict[str, Dissent]:
+        """How much each provider is at odds with the others: for each
+        provider, how :attr:`mbc_radius`, :meth:`agreement` and
+        :meth:`contradiction` change when all of its candidates are left
+        out, as a :class:`Dissent`. Keyed by provider and ordered by how
+        much leaving the provider out shrinks the bounding circle, most
+        dissenting first (providers in collection order on ties, and those
+        whose shrink is undefined last). Empty if there are no candidates.
+
+        Where :attr:`medoid_distances` say how far each answer is from the
+        representative one, dissent says how much each provider shapes the
+        measures of the whole set. One stray answer shrinks the bounding
+        circle by kilometres when left out; when the answers split into two
+        groups, the minority's answers are all far from the medoid, but
+        leaving out any one provider changes little, since the rest of its
+        group still holds the circle open.
+
+        Measure the dissent among first choices, so that each provider
+        counts once and a provider's own scattered results do not count as
+        dissent from the others::
+
+            result.first_choices().dissent()
+
+        Every change is computed in this collection's projection. With two
+        providers, leaving either out leaves one provider's answers, so
+        their dissent is about that provider's own spread (None if it gave
+        one answer).
+
+        Args:
+            distance: as for :meth:`agreement`.
+            typical: as for :meth:`claimed_radii`.
+        """
+        if distance < 0:
+            raise ValueError("distance must be non-negative")
+        if not self._candidates:
+            return {}
+        distances = self._distances()
+        ratios = self.displacement_ratios(typical)
+        agreement = _agreement_of(distances, distance)
+        contradiction = _share_contradicting(ratios)
+        shrinks = self._mbc_shrinks()
+        dissents = []
+        for provider, keep in self._without_each_provider().items():
+            rest = np.ix_(keep, keep)
+            dissents.append(
+                Dissent(
+                    provider=provider,
+                    removed=int((~keep).sum()),
+                    mbc_shrink=shrinks[provider],
+                    agreement_gain=_difference(
+                        _agreement_of(distances[rest], distance), agreement
+                    ),
+                    contradiction_drop=_difference(
+                        contradiction, _share_contradicting(ratios[rest])
+                    ),
+                )
+            )
+        dissents.sort(key=lambda d: (d.mbc_shrink is None, -(d.mbc_shrink or 0.0)))
+        return {d.provider: d for d in dissents}
+
+    def odd_one_out(self, distance: float = 1000.0) -> str | None:
+        """The provider whose answers, left out, shrink :attr:`mbc_radius`
+        the most: the one the others agree without. It must stand out:
+        leaving it out must shrink the circle by more than ``distance / 2``
+        metres more than leaving out any other provider does (and by at
+        least a metre more, so that rounding in the projection cannot break
+        a tie). An answer ``distance`` metres beyond a tight group of the
+        others widens the circle by about half that, so this is about the
+        scale at which :meth:`agreement` with the same ``distance`` counts
+        it out.
+
+        None with fewer than three providers, and when no provider stands
+        out: when the answers agree, when they form groups (leaving out one
+        member leaves the rest of its group to hold the circle open), or
+        when two providers dissent about equally, such as answers at both
+        ends of a line or two strays in opposite directions.
+
+        As with :meth:`dissent`, ask of first choices::
+
+            result.first_choices().odd_one_out()
+
+        Args:
+            distance: as for :meth:`agreement`.
+        """
+        if distance < 0:
+            raise ValueError("distance must be non-negative")
+        if len(self.providers) < 3:
+            return None
+        ranked = sorted(
+            ((s, p) for p, s in self._mbc_shrinks().items() if s is not None),
+            key=lambda sp: -sp[0],
+        )
+        if not ranked:
+            return None
+        runner_up = ranked[1][0] if len(ranked) > 1 else 0.0
+        if ranked[0][0] - runner_up <= max(distance / 2, 1.0):
+            return None
+        return ranked[0][1]
 
     # ------------------------------------------------------------------ #
     # Clustering
@@ -1226,3 +1391,28 @@ def _comparables(
         else:
             result.append(None)
     return result
+
+
+def _agreement_of(distances: NDArray[np.float64], distance: float) -> float | None:
+    """:meth:`CandidateCollection.agreement` from a matrix of distances:
+    the share of candidates within ``distance`` of the medoid (the first
+    with least total distance). None with fewer than two candidates."""
+    if len(distances) < 2:
+        return None
+    medoid = int(np.argmin(distances.sum(1)))
+    return float(np.mean(distances[medoid] <= distance))
+
+
+def _share_contradicting(ratios: NDArray[np.float64]) -> float | None:
+    """:meth:`CandidateCollection.contradiction` from a matrix of
+    displacement ratios. None if no pair has a ratio."""
+    pairs = ratios[np.triu_indices(len(ratios), k=1)]
+    pairs = pairs[~np.isnan(pairs)]
+    if len(pairs) == 0:
+        return None
+    return float(np.mean(pairs > 1))
+
+
+def _difference(a: float | None, b: float | None) -> float | None:
+    """``a - b``, or None if either is None."""
+    return None if a is None or b is None else a - b

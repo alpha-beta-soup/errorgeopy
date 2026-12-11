@@ -269,6 +269,25 @@ result.cluster_entropy()  # 0.35 for High Street: 0 all together, 1 all apart
 result.cluster_entropy(distance=500)  # ... at a cut of your choosing
 ```
 
+### Leaving each provider out
+
+Which provider is the odd one out? Asked for "Petone", seven providers answer Petone, New Zealand, and Geocodio answers Peotone, Illinois:
+
+```python
+first = result.first_choices()  # one answer per provider
+first.odd_one_out()  # "Geocodio"
+first.dissent()
+# {"Geocodio": Dissent(provider="Geocodio", removed=1, mbc_shrink=6699975.1,
+#                      agreement_gain=0.125, contradiction_drop=0.25),
+#  "OpenCage": Dissent(provider="OpenCage", removed=1, mbc_shrink=2.3,
+#                      agreement_gain=-0.018, contradiction_drop=-0.036),
+#  ...}
+```
+
+`dissent()` leaves each provider's answers out in turn and reports how the measures change: how many metres smaller `mbc_radius` gets, how much higher `agreement(d)` gets and how much lower `contradiction()` gets, so that positive means the others agree better without it. Providers come most dissenting first, by the shrink of the bounding circle. `odd_one_out()` names the provider whose removal shrinks the circle most, but only if it stands out: by more than `d / 2` metres beyond any other provider (`d` defaults to 1000, as for `agreement`). With fewer than three providers, or when the answers form groups, or when two strays pull in opposite directions, there is no odd one out. Ask of `first_choices()`, so that each provider counts once and a provider's own scattered results do not count as dissent.
+
+`medoid_distances` answers a different question: how far each answer is from the representative one. When the answers split into two groups, every answer in the smaller group is far from the medoid, but no single provider is the odd one out, since leaving any one out leaves the rest of its group holding the circle open. Distances are about each answer; dissent is about what each provider does to the set.
+
 ### Clustering
 
 `clusters()` groups the answers, and so the providers that agree. Each cluster's `members` is itself a collection of the same type as the result, so everything above applies to it:

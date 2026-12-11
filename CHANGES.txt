@@ -125,6 +125,13 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     at least TYPICAL_RADII for the answer's precision (typical=None for
     boxes only). cluster_entropy(): normalised entropy of the clusters at
     the natural cut, 0 all together to 1 all apart.
+  - Leaving each provider out. dissent(distance) gives, for each
+    provider, a Dissent: how much mbc_radius shrinks, agreement(distance)
+    rises and contradiction() falls without that provider's answers (None
+    where undefined), most dissenting first. odd_one_out(distance) names
+    the provider whose removal shrinks the bounding circle most, when it
+    stands out from the others by more than distance / 2 metres; None
+    with fewer than three providers.
   - Clustering is reimplemented on scipy: DBSCAN (epsilon and min_samples
     in metres; noise exposed as GeocodeClusters.noise) and agglomerative
     hierarchical clustering (any scipy linkage, cut by distance or count,
