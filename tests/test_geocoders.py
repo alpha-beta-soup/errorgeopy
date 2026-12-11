@@ -73,6 +73,13 @@ class FakeGeocoder(GeopyGeocoder):  # type: ignore[misc]
         return self._answer("reverse", query, exactly_one, kwargs)
 
 
+class NoReverse(GeopyGeocoder):  # type: ignore[misc]
+    """Like geopy's DataBC, which has no ``reverse`` method at all."""
+
+    def geocode(self, query: Any, **kwargs: Any) -> None:
+        return None
+
+
 class ForwardOnly(GeopyGeocoder):  # type: ignore[misc]
     def geocode(self, query: Any, **kwargs: Any) -> GeopyLocation:
         return make_location("fwd", 0, 0)
@@ -148,6 +155,8 @@ def test_cache_policy_defaults_follow_provider_terms():
         "policy": "full",
         "max_age": 30 * 86400,
     }
+    for open_data in ("BANFrance", "DataBC"):
+        assert Geocoder(open_data).cache_policy == {"policy": "full", "max_age": None}
 
 
 def test_cache_policy_overrides():
@@ -491,6 +500,8 @@ def test_call_flattens_results():
     assert call(FakeGeocoder([loc]), "geocode", "q", {"exactly_one": False}) == [loc]
     assert call(FakeGeocoder([]), "geocode", "q") == []
     assert call(ForwardOnly(), "reverse", "q") == []
+    assert call(NoReverse(), "reverse", "q") == [], "no reverse method at all"
+    assert call(NoReverse(), "geocode", "q") == []
     with pytest.raises(AttributeError):
         call(FakeGeocoder(), "nonsense", "q")
 
@@ -556,6 +567,7 @@ def test_pool_default_geocoders_are_lazy_and_free():
     names = [type(g).__name__ for g in default_geocoders()]
     assert names == ["Nominatim", "ArcGIS", "Photon"]
     assert "GoogleV3" not in names, "needs an API key, so not a default"
+    assert not {"BANFrance", "DataBC"} & set(names), "regional, so not defaults"
     pool = GeocoderPool()
     assert [g.name for g in pool.geocoders] == names
     nominatim = pool.geocoders[0].geocoder
@@ -1106,6 +1118,20 @@ def test_geocode_many_can_be_abandoned(high_street):
 
 
 @pytest.mark.network
+def test_live_regional_open_data_geocoders():
+    pool = GeocoderPool({"BANFrance": {}, "DataBC": {}})
+    france = pool.geocode("Place de la Concorde, Paris")
+    assert "BANFrance" in france.providers
+    best = france.by_provider("BANFrance")[0]
+    assert best.precision is Precision.STREET
+    assert best.components["region_code"] in ("FR-IDF", None)
+    bc = pool.geocode("1175 Douglas St, Victoria, BC")
+    assert "DataBC" in bc.providers
+    assert bc.by_provider("DataBC")[0].precision is Precision.POINT
+    assert pool.reverse((48.8656, 2.3212)).providers == ["BANFrance"]
+
+
+@pytest.mark.network
 def test_live_geocode_default_pool():
     pool = GeocoderPool()
     result = pool.geocode("High Street, Lower Hutt, New Zealand")
@@ -1159,3 +1185,18 @@ def test_live_reverse_from_configfile(configfile):
     assert len(result.dedupe()) <= len(result)
     best = result.extract("Tory Street, Petone")
     assert best and best[0][1] > 50
+
+
+def test_a_provider_without_reverse_is_no_match(petone):
+    """geopy's DataBC has no reverse method: in a pool, it is listed as no
+    match, not failed, and the pool's other answers stand."""
+    pool = GeocoderPool(
+        geocoders=[
+            Geocoder("Has", {}, FakeGeocoder([petone[0].location])),
+            Geocoder("Lacks", {}, NoReverse()),
+        ]
+    )
+    result = pool.reverse((-41.2296258, 174.8828724))
+    assert result.asked == ["Has", "Lacks"]
+    assert result.no_match == ["Lacks"] and result.failed == []
+    assert result.response_rate == 0.5 and len(result) == 1

@@ -337,6 +337,50 @@ def test_geocodio(accuracy_type: str | None, expected: Precision) -> None:
     assert precision_of("Geocodio", {"accuracy_type": accuracy_type}) is expected
 
 
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("housenumber", P),
+        ("street", S),
+        ("locality", L),
+        ("municipality", L),
+        ("nonsense", U),
+        (None, U),
+    ],
+)
+def test_banfrance(kind: str | None, expected: Precision) -> None:
+    assert precision_of("BANFrance", {"properties": {"type": kind}}) is expected
+    assert precision_of("BANFrance", {"type": "housenumber"}) is U
+
+
+@pytest.mark.parametrize(
+    ("match_precision", "accuracy", "expected"),
+    [
+        ("OCCUPANT", "high", P),
+        ("SITE", "medium", P),
+        ("UNIT", "high", P),
+        ("CIVIC_NUMBER", "high", P),
+        ("CIVIC_NUMBER", None, P),
+        ("CIVIC_NUMBER", "low", N),
+        ("BLOCK", "low", N),
+        ("INTERSECTION", "coarse", S),
+        ("STREET", "coarse", S),
+        ("LOCALITY", "coarse", L),
+        ("PROVINCE", "coarse", R),
+        ("nonsense", "high", U),
+        (None, None, U),
+    ],
+)
+def test_databc(
+    match_precision: str | None, accuracy: str | None, expected: Precision
+) -> None:
+    raw = {
+        "matchPrecision": match_precision,
+        "locationPositionalAccuracy": accuracy,
+    }
+    assert precision_of("DataBC", raw) is expected
+
+
 # --------------------------------------------------------------------------- #
 # Precision on candidates and collections
 # --------------------------------------------------------------------------- #

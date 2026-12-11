@@ -124,6 +124,13 @@ RAW: list[tuple[str, str, dict[str, Any], BBox | None]] = [
     ),
     ("MapBox", "NZ address, no bbox", {"place_type": ["address"]}, None),
     ("Geocodio", "never a box", {"accuracy_type": "rooftop"}, None),
+    (
+        "BANFrance",
+        "never a box",
+        {"properties": {"type": "housenumber"}, "bbox": [2.29, 49.89, 2.30, 49.90]},
+        None,
+    ),
+    ("DataBC", "never a box", {"matchPrecision": "CIVIC_NUMBER"}, None),
     ("Unregistered", "no mapping", {"bbox": [0, 0, 1, 1]}, None),
 ]
 

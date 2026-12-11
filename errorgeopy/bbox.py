@@ -15,8 +15,9 @@ of shapely's ``bounds``. What the box means differs by provider:
   about 0.002 degrees across for an address), HERE (``mapView``) and Google
   (``geometry.viewport``, when it gives no ``bounds``).
 
-Geocodio sends no box. Boxes that are not four finite numbers, have no
-area, run backwards or cross the antimeridian are read as no box. The
+Geocodio, BANFrance and DataBC send no box. Boxes that are not four finite
+numbers, have no area, run backwards or cross the antimeridian are read as
+no box. The
 Nominatim, Photon and ArcGIS mappings are exercised against recorded
 responses, as are those for Geocode.earth, OpenCage, HERE and Mapbox; Google
 follows its documentation. Use :func:`register_bbox` to add or replace a

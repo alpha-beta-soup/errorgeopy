@@ -10,8 +10,9 @@ dropped before measuring how far apart the providers' answers are::
     result.at_least(Precision.STREET).mbc_radius
 
 Mappings for Nominatim, Photon, ArcGIS, Geocode.earth (and so Pelias),
-OpenCage, HERE, MapBox and Geocodio are exercised against responses recorded
-from the live services; GoogleV3's follows its documentation.
+OpenCage, HERE, MapBox, Geocodio, BANFrance and DataBC are exercised against
+responses recorded from the live services; GoogleV3's follows its
+documentation.
 Any other provider, and any response a mapping cannot read, is
 :attr:`Precision.UNKNOWN`. Register your own with :func:`register_precision`.
 
@@ -504,6 +505,50 @@ def geocodio(raw: Any) -> Precision:
     return _lookup(_GEOCODIO_ACCURACY_TYPES, _get(raw, "accuracy_type"))
 
 
+_BAN_TYPES = {
+    "housenumber": Precision.POINT,
+    "street": Precision.STREET,
+    "locality": Precision.LOCALITY,
+    "municipality": Precision.LOCALITY,
+}
+
+
+def banfrance(raw: Any) -> Precision:
+    """BANFrance (the Base Adresse Nationale): by the feature's
+    ``properties.type``: a ``housenumber`` (an address the BAN positions
+    itself, so a point), a ``street``, a ``locality`` (a *lieu-dit*, a named
+    place within a commune) or a ``municipality`` (a commune)."""
+    return _lookup(_BAN_TYPES, _get(raw, "properties", "type"))
+
+
+_DATABC_MATCH_PRECISIONS = {
+    "OCCUPANT": Precision.POINT,
+    "SITE": Precision.POINT,
+    "UNIT": Precision.POINT,
+    "CIVIC_NUMBER": Precision.POINT,
+    "BLOCK": Precision.INTERPOLATED,
+    "INTERSECTION": Precision.STREET,
+    "STREET": Precision.STREET,
+    "LOCALITY": Precision.LOCALITY,
+    "PROVINCE": Precision.REGION,
+}
+
+
+def databc(raw: Any) -> Precision:
+    """DataBC (the BC Address Geocoder): by ``matchPrecision``. A ``BLOCK``
+    match (the civic number falls within a block's known address range) is
+    :attr:`Precision.INTERPOLATED`, as is a civic number, unit, site or
+    occupant whose ``locationPositionalAccuracy`` is ``low`` ("interpolated
+    along a block face address range", in the geocoder's glossary). geopy
+    passes the feature's ``properties`` as the raw response."""
+    precision = _lookup(_DATABC_MATCH_PRECISIONS, _get(raw, "matchPrecision"))
+    if precision is Precision.POINT and _get(raw, "locationPositionalAccuracy") == (
+        "low"
+    ):
+        return Precision.INTERPOLATED
+    return precision
+
+
 for _service, _func in {
     "Nominatim": nominatim,
     "OpenMapQuest": nominatim,
@@ -517,5 +562,7 @@ for _service, _func in {
     "HereV7": here,
     "MapBox": mapbox,
     "Geocodio": geocodio,
+    "BANFrance": banfrance,
+    "DataBC": databc,
 }.items():
     register_precision(_service, _func)
