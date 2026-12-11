@@ -25,6 +25,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Callable
 
+from errorgeopy._utils import finite_number as _number
+from errorgeopy._utils import nested as _get
+
 ConfidenceFunction = Callable[[Mapping[str, Any]], Any]
 
 _REGISTRY: dict[str, ConfidenceFunction] = {}
@@ -62,30 +65,6 @@ def _clamp(value: Any) -> float | None:
     if value != value:  # NaN
         return None
     return min(1.0, max(0.0, float(value)))
-
-
-def _get(raw: Any, *keys: str) -> Any:
-    """``raw[k1][k2]...``, or None if any step is missing or not a mapping."""
-    value = raw
-    for key in keys:
-        if not isinstance(value, Mapping):
-            return None
-        value = value.get(key)
-    return value
-
-
-def _number(value: Any) -> float | None:
-    """A number, parsed from a string if need be, or None."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        try:
-            return float(value)
-        except ValueError:
-            return None
-    return None
 
 
 # --------------------------------------------------------------------------- #

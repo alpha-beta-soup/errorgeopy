@@ -27,9 +27,11 @@ mapping.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from typing import Any, Callable
+
+from errorgeopy._utils import finite_number as _number
+from errorgeopy._utils import nested as _get
 
 BBox = tuple[float, float, float, float]
 """``(west, south, east, north)`` in WGS84 degrees."""
@@ -79,30 +81,6 @@ def as_bbox(value: Any) -> BBox | None:
     if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
         return None
     return (west, south, east, north)
-
-
-def _number(value: Any) -> float | None:
-    """A finite number, parsed from a string if need be, or None."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, str):
-        try:
-            value = float(value)
-        except ValueError:
-            return None
-    if not isinstance(value, (int, float)) or not math.isfinite(value):
-        return None
-    return float(value)
-
-
-def _get(raw: Any, *keys: str) -> Any:
-    """``raw[k1][k2]...``, or None if any step is missing or not a mapping."""
-    value = raw
-    for key in keys:
-        if not isinstance(value, Mapping):
-            return None
-        value = value.get(key)
-    return value
 
 
 def _corners(value: Any) -> list[Any] | None:

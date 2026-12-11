@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from typing import Any, Callable
 
 from errorgeopy import iso
+from errorgeopy._utils import nested as _get
 
 COMPONENTS: tuple[str, ...] = (
     "house_number",
@@ -150,16 +151,6 @@ def registered_services() -> list[str]:
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
-
-
-def _get(raw: Any, *keys: str) -> Any:
-    """``raw[k1][k2]...``, or None if any step is missing or not a mapping."""
-    value = raw
-    for key in keys:
-        if not isinstance(value, Mapping):
-            return None
-        value = value.get(key)
-    return value
 
 
 def _first(mapping: Any, *keys: str) -> Any:

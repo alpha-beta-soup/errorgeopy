@@ -11,10 +11,11 @@ geographic coordinates and remain useful via ``__geo_interface__``.
 from __future__ import annotations
 
 import importlib
+import math
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from types import ModuleType
-from typing import Callable, TypeVar
+from typing import Any, Callable, TypeVar
 
 import numpy as np
 import shapely
@@ -136,6 +137,36 @@ def index_of_nearest(points: Sequence[BaseGeometry], target: BaseGeometry) -> in
 def xy_array(points: Iterable[Point]) -> NDArray[np.float64]:
     """An ``(n, 2)`` array of the x and y coordinates of shapely points."""
     return np.array([(p.x, p.y) for p in points], dtype=np.float64).reshape(-1, 2)
+
+
+# --------------------------------------------------------------------------- #
+# Reading raw provider responses
+# --------------------------------------------------------------------------- #
+
+
+def nested(raw: Any, *keys: str) -> Any:
+    """``raw[k1][k2]...``, or None if any step is missing or not a mapping."""
+    value = raw
+    for key in keys:
+        if not isinstance(value, Mapping):
+            return None
+        value = value.get(key)
+    return value
+
+
+def finite_number(value: Any) -> float | None:
+    """A finite number, parsed from a string if need be, or None (for
+    booleans, NaN, infinities and anything else)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
 
 
 # --------------------------------------------------------------------------- #

@@ -191,3 +191,31 @@ def test_components_dict_is_copied() -> None:
     c = Candidate(make_location("a", 0, 0), "A", components=given)
     assert given == {"street": "Tory Street"}
     assert c.components["street"] == "Tory Street" and c.components["city"] is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (3, 3.0),
+        ("0.5", 0.5),
+        (True, None),
+        ("x", None),
+        (float("nan"), None),
+        ("inf", None),
+        (None, None),
+    ],
+)
+def test_finite_number(value: object, expected: float | None) -> None:
+    from errorgeopy import _utils
+
+    assert _utils.finite_number(value) == expected
+
+
+def test_nested() -> None:
+    from errorgeopy import _utils
+
+    raw = {"a": {"b": {"c": 1}}, "s": "text"}
+    assert _utils.nested(raw, "a", "b", "c") == 1
+    assert _utils.nested(raw, "a", "x", "c") is None
+    assert _utils.nested(raw, "s", "c") is None
+    assert _utils.nested(raw) is raw

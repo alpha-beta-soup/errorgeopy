@@ -24,6 +24,8 @@ from collections.abc import Mapping
 from enum import IntEnum
 from typing import Any, Callable
 
+from errorgeopy._utils import nested as _get
+
 
 class Precision(IntEnum):
     """How precisely a candidate locates the query, from least to most
@@ -97,16 +99,6 @@ def registered_services() -> list[str]:
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
-
-
-def _get(raw: Any, *keys: str) -> Any:
-    """``raw[k1][k2]...``, or None if any step is missing or not a mapping."""
-    value = raw
-    for key in keys:
-        if not isinstance(value, Mapping):
-            return None
-        value = value.get(key)
-    return value
 
 
 def _lookup(table: Mapping[str, Precision], value: Any) -> Precision:
