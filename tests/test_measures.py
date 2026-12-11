@@ -1,0 +1,140 @@
+"""Unitless measures of disagreement: claimed radii, displacement ratios,
+contradiction and cluster entropy."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from errorgeopy import TYPICAL_RADII, BBox, Candidate, Geocode, Precision
+
+from .conftest import make_location, some
+
+LAT_M = 110_574.0  # metres per degree of latitude near the equator
+LON_M = 111_320.0  # ... and of longitude
+
+
+def answer(
+    east: float,
+    north: float,
+    precision: Precision = Precision.UNKNOWN,
+    bbox: BBox | None = None,
+    provider: str = "P",
+) -> Candidate:
+    """A candidate at (east, north) metres from (0, 0)."""
+    location = make_location(provider, north / LAT_M, east / LON_M)
+    return Candidate(location, provider, precision=precision, bbox=bbox)
+
+
+def square(east: float, north: float, half: float) -> BBox:
+    """A box ``half`` metres either side of (east, north)."""
+    return (
+        (east - half) / LON_M,
+        (north - half) / LAT_M,
+        (east + half) / LON_M,
+        (north + half) / LAT_M,
+    )
+
+
+def test_claimed_radii_from_boxes_and_precision() -> None:
+    g = Geocode(
+        [
+            answer(0, 0, Precision.POINT, square(0, 0, 100)),
+            answer(10, 0, Precision.STREET),
+            answer(20, 0, Precision.UNKNOWN),
+        ]
+    )
+    box, street, unknown = g.claimed_radii()
+    assert some(box) == pytest.approx(100 * math.sqrt(2), rel=0.01)
+    assert street == TYPICAL_RADII[Precision.STREET]
+    assert unknown is None
+    assert g.claimed_radii(fallback=None)[1:] == [None, None]
+    assert g.claimed_radii(fallback={Precision.UNKNOWN: 7})[2] == 7.0
+
+
+def test_typical_radii_grow_as_precision_falls() -> None:
+    ordered = [TYPICAL_RADII[p] for p in sorted(TYPICAL_RADII, reverse=True)]
+    assert ordered == sorted(ordered)
+    assert Precision.UNKNOWN not in TYPICAL_RADII
+
+
+def test_two_km_apart_as_suburbs_and_as_rooftops() -> None:
+    suburbs = Geocode(
+        [answer(0, 0, Precision.LOCALITY), answer(2000, 0, Precision.LOCALITY)]
+    )
+    rooftops = Geocode(
+        [answer(0, 0, Precision.POINT), answer(2000, 0, Precision.POINT)]
+    )
+    assert suburbs.displacement_ratios()[0, 1] == pytest.approx(0.4, rel=0.01)
+    assert rooftops.displacement_ratios()[0, 1] == pytest.approx(100, rel=0.01)
+    assert suburbs.contradiction() == 0.0
+    assert rooftops.contradiction() == 1.0
+
+
+def test_displacement_ratios_matrix() -> None:
+    g = Geocode(
+        [
+            answer(0, 0, Precision.POINT),
+            answer(15, 0, Precision.POINT),
+            answer(0, 400, Precision.STREET),
+            answer(0, 0, Precision.UNKNOWN),
+        ]
+    )
+    r = g.displacement_ratios()
+    assert r.shape == (4, 4)
+    assert np.allclose(np.diag(r), 0)
+    assert r[0, 1] == pytest.approx(15 / 20, rel=0.01)
+    assert r[0, 2] == pytest.approx(400 / 510, rel=0.01)
+    assert np.isnan(r[0, 3]) and np.isnan(r[3, 0])
+    assert np.allclose(r[:3, :3], r[:3, :3].T)
+    # Pairs with an unknown radius take no part: 3 pairs, none over 1.
+    assert g.contradiction() == 0.0
+
+
+def test_contradiction_share() -> None:
+    g = Geocode(
+        [
+            answer(0, 0, Precision.POINT),
+            answer(5, 0, Precision.POINT),
+            answer(1000, 0, Precision.POINT),
+        ]
+    )
+    # (0,1) compatible; (0,2) and (1,2) contradict.
+    assert g.contradiction() == pytest.approx(2 / 3)
+
+
+def test_zero_radii() -> None:
+    zero = {Precision.POINT: 0.0}
+    apart = Geocode([answer(0, 0, Precision.POINT), answer(10, 0, Precision.POINT)])
+    assert apart.displacement_ratios(zero)[0, 1] == math.inf
+    assert apart.contradiction(zero) == 1.0
+    same = Geocode([answer(0, 0, Precision.POINT), answer(0, 0, Precision.POINT)])
+    assert same.displacement_ratios(zero)[0, 1] == 0.0
+
+
+def test_contradiction_needs_pairs() -> None:
+    assert Geocode([]).displacement_ratios().shape == (0, 0)
+    assert Geocode([]).contradiction() is None
+    assert Geocode([answer(0, 0, Precision.POINT)]).contradiction() is None
+    unknown = Geocode([answer(0, 0), answer(10, 0)])
+    assert unknown.contradiction() is None
+
+
+def test_cluster_entropy(high_street: list[Candidate]) -> None:
+    g = Geocode(high_street)
+    # Split four and three at the natural distance.
+    expected = -(4 / 7 * math.log(4 / 7) + 3 / 7 * math.log(3 / 7)) / math.log(7)
+    assert g.cluster_entropy() == pytest.approx(expected)
+    assert g.cluster_entropy(distance=100_000) == 0.0
+    assert g.cluster_entropy(distance=1) == pytest.approx(1.0)
+    assert some(g.cluster_entropy(distance=2000)) > some(g.cluster_entropy())
+
+
+def test_cluster_entropy_small() -> None:
+    assert Geocode([answer(0, 0)]).cluster_entropy() is None
+    two = Geocode([answer(0, 0), answer(5000, 0)])
+    assert two.cluster_entropy() is None  # no natural distance for two
+    assert two.cluster_entropy(distance=1000) == pytest.approx(1.0)
+    assert two.cluster_entropy(distance=10_000) == 0.0

@@ -24,6 +24,9 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Done
 
+- [x] Unitless measures: `contradiction()` (with `claimed_radii`,
+      `displacement_ratios`, `TYPICAL_RADII`) and `cluster_entropy()`;
+      separation, elongation and outlier ratios documented as recipes.
 - [x] Provider bounding boxes: `Candidate.bbox`, `bbox_union`,
       `bbox_intersection`, `bbox_coverage(k)`.
 - [x] Covariance ellipse (`ellipse`, `ellipse_axes`) and medoid circle

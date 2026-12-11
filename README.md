@@ -313,6 +313,47 @@ medoid, from 1 when everyone agrees down to `1/n` when nobody does. Choose
 `d` to suit the question: tens of metres for "is this the same building?",
 a kilometre for "is this the same neighbourhood?".
 
+Two more measures need no distance at all. `contradiction()` asks whether
+the disagreement matters, given what each provider claimed: two answers 2 km
+apart are compatible as suburb matches and contradictory as rooftops. Each
+answer gets a claimed radius, half the diagonal of its bounding box or,
+without one, a rule-of-thumb radius for its precision (`TYPICAL_RADII`), and
+a pair contradicts when it is further apart than the sum of their radii.
+`cluster_entropy()` says how split the answers are, cutting the tree at its
+natural distance:
+
+```python
+result.claimed_radii()  # [14.2, 2500.0, None, ...]: metres, from boxes or precision
+result.displacement_ratios()  # (n, n): distance / (r_i + r_j); over 1 contradicts
+result.contradiction()  # share of pairs that contradict, 0 to 1
+result.first_choices().contradiction()  # ... one answer per provider
+result.contradiction(fallback=None)  # boxes only, no rule of thumb
+
+result.cluster_entropy()  # 0.35 for High Street: 0 all together, 1 all apart
+result.cluster_entropy(distance=500)  # ... at a cut of your choosing
+```
+
+Other ratios fall straight out of the numbers above. For the High Street
+answers:
+
+```python
+# Separation: how cleanly the groups part. The merge just above the natural
+# cut over the one just below it; near 1 is a smear, well above is a clean split.
+heights, cut = result.merge_distances(), result.natural_distance()
+i = next(k for k, h in enumerate(heights) if h > cut)
+heights[i] / heights[i - 1]  # 9493 / 3603 = 2.63
+
+# Elongation: near 0, the answers lie along a line (a long street, a
+# valley); near 1, they scatter evenly.
+axes = result.ellipse_axes()
+axes.semi_minor / axes.semi_major  # 0.10: strung along the Hutt Valley
+
+# Outlier dominance: well below 1, a few far-off answers set the bounding
+# circle. Above 1, as here, the answers form separate groups, so the medoid
+# sits in one of them, off-centre.
+result.medoid_radius(0.75) / result.mbc_radius  # 1.18
+```
+
 ### Bulk geocoding
 
 `geocode_many` and `reverse_many` take any iterable of queries and yield one

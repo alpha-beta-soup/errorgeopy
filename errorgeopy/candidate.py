@@ -18,7 +18,7 @@ in WGS84 longitude/latitude.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar, Union
 
@@ -41,7 +41,7 @@ from errorgeopy.components import (
     empty_components,
 )
 from errorgeopy.confidence import confidence_of
-from errorgeopy.precision import Precision, precision_of
+from errorgeopy.precision import TYPICAL_RADII, Precision, precision_of
 
 if TYPE_CHECKING:
     import folium
@@ -760,6 +760,94 @@ class CandidateCollection:
         ]
         return shapely.union_all(kept) if kept else Polygon()
 
+    # ------------------------------------------------------------------ #
+    # Disagreement relative to what the providers claim
+    # ------------------------------------------------------------------ #
+
+    def claimed_radii(
+        self, fallback: Mapping[Precision, float] | None = TYPICAL_RADII
+    ) -> list[float | None]:
+        """How vague each provider says its answer is, as a radius in metres:
+        half the diagonal of the candidate's :attr:`~Candidate.bbox`, or,
+        for a candidate without a box, ``fallback[candidate.precision]``.
+        None where neither is available.
+
+        Args:
+            fallback: a radius in metres for each :class:`Precision`, for
+                candidates without a box. Defaults to
+                :data:`~errorgeopy.TYPICAL_RADII`, a rule of thumb; None
+                uses boxes only.
+        """
+        radii: list[float | None] = []
+        for c in self._candidates:
+            if c.bbox is not None:
+                west, south, east, north = c.bbox
+                sw = self._to_local(Point(west, south))
+                ne = self._to_local(Point(east, north))
+                radii.append(float(sw.distance(ne)) / 2)
+            elif fallback is not None and c.precision in fallback:
+                radii.append(float(fallback[c.precision]))
+            else:
+                radii.append(None)
+        return radii
+
+    def displacement_ratios(
+        self, fallback: Mapping[Precision, float] | None = TYPICAL_RADII
+    ) -> NDArray[np.float64]:
+        """An ``(n, n)`` matrix of the distance between each pair of
+        candidates divided by the sum of their :meth:`claimed_radii`: below
+        1, the two answers are within their providers' stated vagueness of
+        each other (their circles overlap) and need not disagree at all;
+        well above 1, they contradict each other. Two answers 2 km apart
+        score 0.4 as suburb matches and 100 as rooftops. Unitless. NaN where
+        either radius is unknown; 0 on the diagonal; infinite for two
+        distinct answers that both claim a radius of 0.
+
+        Args:
+            fallback: as for :meth:`claimed_radii`.
+        """
+        n = len(self._candidates)
+        if n == 0:
+            return np.zeros((0, 0))
+        xy = self._projected_xy()
+        distances = np.hypot(*(xy[:, None, :] - xy[None, :, :]).transpose(2, 0, 1))
+        radii = np.array(
+            [np.nan if r is None else r for r in self.claimed_radii(fallback)]
+        )
+        sums = radii[:, None] + radii[None, :]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratios = np.where(
+                sums > 0, distances / sums, np.where(distances > 0, np.inf, 0.0)
+            )
+        ratios[np.isnan(sums)] = np.nan
+        np.fill_diagonal(ratios, 0.0)
+        return np.asarray(ratios, dtype=np.float64)
+
+    def contradiction(
+        self, fallback: Mapping[Precision, float] | None = TYPICAL_RADII
+    ) -> float | None:
+        """The share of pairs of candidates that contradict each other: whose
+        :meth:`displacement_ratios` exceed 1, so that they are further apart
+        than both providers' stated vagueness allows. 0 when every answer is
+        compatible with every other, 1 when none is. Unitless, and needs no
+        distance to be chosen. Pairs with an unknown radius take no part.
+        None with fewer than two candidates or no pair to compare.
+
+        When some providers return several results, ask of their first
+        choices so that each provider counts once::
+
+            result.first_choices().contradiction()
+
+        Args:
+            fallback: as for :meth:`claimed_radii`.
+        """
+        ratios = self.displacement_ratios(fallback)
+        pairs = ratios[np.triu_indices(len(ratios), k=1)]
+        pairs = pairs[~np.isnan(pairs)]
+        if len(pairs) == 0:
+            return None
+        return float(np.mean(pairs > 1))
+
     @property
     def bbox_union(self) -> BaseGeometry | None:
         """Everywhere any provider's box takes in, in WGS84: the extent of
@@ -842,6 +930,38 @@ class CandidateCollection:
         if len(self._candidates) < 2:
             return []
         return [float(h) for h in _clustering.merge_heights(self.linkage(linkage))]
+
+    def cluster_entropy(
+        self, distance: float | None = None, linkage: LinkageMethod = "complete"
+    ) -> float | None:
+        """How split the candidates are, from 0 when they all fall in one
+        cluster to 1 when each is a cluster of its own: the Shannon entropy
+        of the cluster sizes of ``clusters("hierarchical")``, divided by its
+        largest possible value, ``log n``. Unitless; with the default cut at
+        :meth:`natural_distance` it needs no distance to be chosen either.
+        Seven answers split four and three score 0.35; split four, one, one,
+        one, 0.59.
+
+        Needs at least two candidates, and with no ``distance`` at least
+        three (for a natural distance), or else None.
+
+        Args:
+            distance: the cut distance in metres, or None (default) for the
+                natural distance.
+            linkage: as for :meth:`linkage`.
+        """
+        n = len(self._candidates)
+        if n < 2:
+            return None
+        cut = self.natural_distance(linkage) if distance is None else distance
+        if cut is None:
+            return None
+        labels = _clustering.hierarchical_labels(
+            self._projected_xy(), method=linkage, distance=cut
+        )
+        counts = np.unique(labels, return_counts=True)[1]
+        p = counts / n
+        return float(-(p * np.log(p)).sum() / np.log(n)) + 0.0
 
     def natural_distance(self, linkage: LinkageMethod = "complete") -> float | None:
         """A distance, in metres, at which to cut the tree: the middle of

@@ -33,6 +33,7 @@ from errorgeopy.geocoders import (  # noqa: E402
     expand_env,
 )
 from errorgeopy.precision import (  # noqa: E402
+    TYPICAL_RADII,
     Precision,
     precision_of,
     register_precision,
@@ -60,6 +61,7 @@ __all__ = [
     "GeocoderPool",
     "Precision",
     "ReverseGeocode",
+    "TYPICAL_RADII",
     "default_geocoders",
     "expand_env",
     "precision_of",

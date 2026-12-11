@@ -1,4 +1,10 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - Unitless measures of disagreement. contradiction(): the share of pairs
+    of answers further apart than their providers' claimed radii (from
+    bounding boxes, else TYPICAL_RADII by precision) allow;
+    claimed_radii() and displacement_ratios() behind it.
+    cluster_entropy(): normalised entropy of the clusters at the natural
+    cut, 0 all together to 1 all apart.
   - Bounding boxes. Candidate.bbox is the box the provider sent with the
     answer, (west, south, east, north), read from Nominatim, Photon,
     ArcGIS, Google, Pelias, Geocode.earth, OpenCage, HERE and Mapbox;

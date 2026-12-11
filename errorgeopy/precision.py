@@ -50,6 +50,20 @@ class Precision(IntEnum):
         return self.name.lower()
 
 
+TYPICAL_RADII: Mapping[Precision, float] = {
+    Precision.POINT: 10.0,
+    Precision.INTERPOLATED: 50.0,
+    Precision.STREET: 500.0,
+    Precision.LOCALITY: 2500.0,
+    Precision.REGION: 50000.0,
+}
+"""A rough radius in metres within which an answer of each precision lies,
+for answers whose provider sent no bounding box: a rooftop to within 10 m,
+an interpolated address 50 m, a street 500 m, a suburb or town 2.5 km and a
+region 50 km. A rule of thumb, not a measurement; pass your own to
+:meth:`~errorgeopy.CandidateCollection.claimed_radii`. ``UNKNOWN`` has
+none."""
+
 PrecisionFunction = Callable[[Any], Precision]
 """A function from a provider's raw response (as parsed by geopy) to a
 :class:`Precision`. It must not raise for responses it does not understand."""
