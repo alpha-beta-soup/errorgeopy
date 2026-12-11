@@ -22,7 +22,7 @@ import json
 import sys
 import warnings
 from collections.abc import Iterable, Iterator, Sequence
-from typing import IO, Any, Callable
+from typing import IO, Any, Callable, TypeVar
 
 from geopy.point import Point as GeopyPoint
 
@@ -323,15 +323,15 @@ def _point(text: str) -> GeopyPoint:
 # --------------------------------------------------------------------------- #
 
 
-def _view(result: Any, args: argparse.Namespace) -> Any:
+R = TypeVar("R", bound=CandidateCollection)
+
+
+def _view(result: R, args: argparse.Namespace) -> R:
     """``result`` narrowed by ``--precision``, ``--at-least``, ``--at-most``
     and ``--confident``, then by ``--first``: each provider's best-ranked
     answer that passes the filters."""
     if args.precision is not None:
-        result = type(result)(
-            [c for c in result if c.precision is args.precision],
-            query=result.query,
-        )
+        result = result.exactly(args.precision)
     if args.at_least is not None:
         result = result.at_least(args.at_least)
     if args.at_most is not None:
@@ -347,6 +347,10 @@ def _fmt_metres(metres: float | None) -> str:
     if metres is None:
         return "-"
     return f"{metres / 1000:.1f} km" if metres >= 10000 else f"{metres:.0f} m"
+
+
+def _fmt_share(share: float | None) -> str:
+    return "-" if share is None else f"{share:.0%}"
 
 
 def _fmt_point(candidate: Candidate) -> str:
@@ -377,7 +381,7 @@ def _text_geocode(result: Geocode, args: argparse.Namespace, out: IO[str]) -> No
     out.write(
         f"  {len(result)} candidate{'s' if len(result) != 1 else ''} from "
         f"{len(result.providers)} provider{'s' if len(result.providers) != 1 else ''}"
-        f" · agreement {agreement:.0%} within {_fmt_metres(args.distance)}"
+        f" · agreement {_fmt_share(agreement)} within {_fmt_metres(args.distance)}"
         f" · bounding radius {_fmt_metres(result.mbc_radius)}"
         f" · {len(clusters)} cluster{'s' if len(clusters) != 1 else ''}"
         f" at {_fmt_metres(args.epsilon)}\n"
@@ -435,7 +439,8 @@ def _text_reverse(
         )
         out.write(
             f"  {c.provider:<{width}} #{c.rank} {str(c.precision):<12} "
-            f"{_fmt_point(c)}  {_fmt_metres(metres):>7} away  {sim:.0%} alike{tags}\n"
+            f"{_fmt_point(c)}  {_fmt_metres(metres):>7} away  "
+            f"{_fmt_share(sim)} alike{tags}\n"
             f"    {c.address}\n"
         )
     out.write("\n")

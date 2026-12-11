@@ -968,7 +968,10 @@ def test_concurrency_keeps_the_rate_limit(high_street):
     list(pool.geocode_many([f"q{i}" for i in range(8)]))
     starts = sorted(slow.times)
     gaps = [b - a for a, b in zip(starts, starts[1:])]
-    assert all(gap >= 0.035 for gap in gaps), gaps
+    # Timed inside the geocoder, after the limiter, so a thread switch can
+    # shorten one gap a little; without the limiter they would all be ~0.
+    assert min(gaps) >= 0.02, gaps
+    assert starts[-1] - starts[0] >= 0.9 * 7 * 0.04, gaps
     assert slow.most_in_flight > 1, "responses still overlap"
 
 

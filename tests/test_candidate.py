@@ -171,3 +171,23 @@ def test_collection_geojson(high_street):
         "type": "FeatureCollection",
         "features": [],
     }
+
+
+def test_candidates_is_a_copy() -> None:
+    from errorgeopy import Geocode
+
+    from .conftest import make_candidate
+
+    g = Geocode([make_candidate("a", 0, 0, "A"), make_candidate("b", 0, 0.01, "B")])
+    radius = g.mbc_radius
+    g.candidates.append(make_candidate("c", 1, 1, "C"))
+    assert len(g) == 2 and len(g.medoid_distances) == 2 and g.mbc_radius == radius
+
+
+def test_components_dict_is_copied() -> None:
+    from .conftest import make_location
+
+    given: dict[str, str | None] = {"street": "Tory Street"}
+    c = Candidate(make_location("a", 0, 0), "A", components=given)
+    assert given == {"street": "Tory Street"}
+    assert c.components["street"] == "Tory Street" and c.components["city"] is None

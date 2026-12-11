@@ -168,3 +168,40 @@ def test_cluster_entropy_small() -> None:
     assert two.cluster_entropy() is None  # no natural distance for two
     assert two.cluster_entropy(distance=1000) == pytest.approx(1.0)
     assert two.cluster_entropy(distance=10_000) == 0.0
+
+
+FIJI = [(-16.5, 179.99), (-16.5, -179.99), (-16.51, 179.995)]
+"""Three answers either side of the 180° meridian, at most 2 km apart."""
+
+
+def test_distances_across_the_antimeridian() -> None:
+    from geopy.distance import geodesic
+
+    from .conftest import make_candidate
+
+    g = Geocode(
+        [make_candidate(str(i), la, lo, str(i)) for i, (la, lo) in enumerate(FIJI)]
+    )
+    assert g.medoid is not None and g.mbc_radius is not None
+    medoid = (g.medoid.point.latitude, g.medoid.point.longitude)
+    for point, metres in zip(FIJI, g.medoid_distances):
+        assert metres == pytest.approx(geodesic(point, medoid).m, abs=1)
+    assert 1000 < g.mbc_radius < 1100
+    assert g.agreement(2000) == 1.0
+    assert len(g.clusters(epsilon=2500)) == 1
+
+
+@pytest.mark.parametrize(
+    ("longitudes", "expected"),
+    [
+        ([179.9, -179.9], 180),
+        ([10, 20], 15),
+        ([-170, 170], 180),
+        ([0], 0),
+        ([-90, 90, 0], 0),
+    ],
+)
+def test_mean_longitude(longitudes: list[float], expected: float) -> None:
+    from errorgeopy import _utils
+
+    assert abs(_utils.mean_longitude(longitudes)) == pytest.approx(abs(expected))

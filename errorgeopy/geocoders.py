@@ -69,8 +69,10 @@ _RESERVED_KEYS = ("geocode", "reverse", "limits")
 CACHE_POLICIES = ("full", "point", "off")
 """What a :class:`~errorgeopy.Cache` may keep of a provider's answers:
 ``"full"`` (address, point and raw response), ``"point"`` (coordinates only,
-so a cached candidate has no address, precision or components) or ``"off"``
-(nothing: every query goes to the provider)."""
+so a cached candidate has no address, precision, confidence, components or
+box) or ``"off"`` (nothing: every query goes to the provider). Under
+``"point"`` an answer is complete when fetched and bare when it comes from
+the cache, so a query can measure differently the second time."""
 
 DEFAULT_CACHE: dict[str, Any] = {"policy": "full", "max_age": None}
 """The ``cache`` setting applied to every provider beneath
@@ -635,6 +637,7 @@ class GeocoderPool:
                 exactly_one: true
               reverse:
                 distance: 1000
+              cache: full          # only with a licence to store results
             Nominatim:
               user_agent: my-application
               geocode:
@@ -655,8 +658,6 @@ class GeocoderPool:
               limits:
                 min_delay_seconds: 0
                 concurrency: 4
-            ArcGIS:
-              cache: full          # only with a licence to store results
 
         A block whose key is not a geopy geocoder names one in its
         ``geocoder`` field; the key is then the provider's name in results.

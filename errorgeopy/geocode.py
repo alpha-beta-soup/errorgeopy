@@ -217,8 +217,9 @@ class GeocodeClusters(Generic[C]):
 
     @property
     def noise(self) -> C:
-        """The candidates that belong to no cluster (only possible with DBSCAN
-        and ``min_samples`` above 1).
+        """The candidates that belong to no cluster: with DBSCAN and
+        ``min_samples`` above 1, or a clustering function that labels some
+        ``-1``.
         """
         return self._geocode._new(
             c for c, label in zip(self._geocode, self.labels) if label == -1
@@ -238,8 +239,8 @@ class GeocodeClusters(Generic[C]):
 
     def features(self) -> list[dict[str, Any]]:
         """The candidates as GeoJSON Feature dictionaries, with ``provider``,
-        ``rank``, ``address``, ``precision`` and ``cluster`` (the label,
-        ``-1`` for noise) properties."""
+        ``rank``, ``address``, ``precision``, ``confidence`` and ``cluster``
+        (the label, ``-1`` for noise) properties."""
         return [
             c.feature(cluster=int(label), **self._geocode._query_property())
             for c, label in zip(self._geocode, self.labels)
@@ -296,11 +297,9 @@ class GeocodeClusters(Generic[C]):
     def _compute(self) -> None:
         geocode = self._geocode
         n = len(geocode)
-        if n < 2:
-            self._labels = np.full(n, -1 if n == 0 else 0, dtype=np.int64)
-            self._clusters = (
-                [Cluster(0, geocode._new(geocode.candidates))] if n == 1 else []
-            )
+        if n == 0:
+            self._labels = np.empty(0, dtype=np.int64)
+            self._clusters = []
             return
         raw = np.asarray(self._labeller(geocode._projected_xy()), dtype=np.int64)
         if raw.shape != (n,):

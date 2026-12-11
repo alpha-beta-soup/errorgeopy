@@ -166,6 +166,16 @@ def test_geocode_from_stdin(pool: GeocoderPool) -> None:
     assert [r["query"] for r in csv.DictReader(io.StringIO(out))] == ["one", "two"]
 
 
+@pytest.mark.parametrize("command", ["geocode", "reverse"])
+def test_text_with_one_candidate(pool: GeocoderPool, command: str) -> None:
+    query = "a" if command == "geocode" else "-41.21,174.906"
+    code, out, err = run(pool, command, "--confident", "0.9", "--", query, query)
+    assert code == 0 and err == ""
+    assert out.count("1 candidate from 1 provider") == 2  # the batch carries on
+    if command == "geocode":
+        assert "agreement - within" in out
+
+
 def test_views(pool: GeocoderPool) -> None:
     _, out, _ = run(pool, "geocode", "-f", "csv", "--first", "a")
     assert [r["provider"] for r in csv.DictReader(io.StringIO(out))] == [

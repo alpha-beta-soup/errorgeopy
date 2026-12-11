@@ -17,6 +17,9 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     _utils.
 
   Results and provenance
+  - candidates returns a copy, so changing it cannot leave cached
+    measures stale, and a Candidate copies the components dict it is
+    given rather than filling in the caller's.
   - Every result is a Candidate: a geopy Location plus the name of the
     provider that produced it and its rank within that provider's
     results. Location is renamed Geocode and Address is renamed
@@ -31,7 +34,10 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     most_central_location and returns the Candidate rather than a point.
   - Hulls, bounding circles, centroids and clusters are computed in a
     local azimuthal equidistant projection in metres instead of raw
-    degrees, and returned in WGS84. New: mbc_radius (metres).
+    degrees, and returned in WGS84. New: mbc_radius (metres). The
+    projection is centred on the circular mean of the longitudes, so
+    answers either side of the 180th meridian are measured correctly
+    (shapes returned in WGS84 are not split there).
   - Anything that takes parameters is a method, and anything that does
     not is a property: concave_hull(ratio, allow_holes) and
     clusters(method, **kwargs) are methods, and the get_concave_hull and
@@ -42,8 +48,8 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     providers and by_provider(); first_choices(), each provider's
     best-ranked candidate in the collection, so that after a filter it is
     each provider's best answer that passed, and first_choices(precision),
-    its best answer of exactly that precision; at_least(precision) and
-    at_most(precision); confident(threshold).
+    its best answer of exactly that precision; at_least(precision),
+    at_most(precision) and exactly(precision); confident(threshold).
   - GeoJSON. __geo_interface__ on Candidate (a Feature with provider,
     rank, address, precision and confidence properties), on collections (a
     FeatureCollection) and on GeocodeClusters (with a cluster label per
@@ -123,7 +129,8 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     array of metres are accepted. Clusters are sorted largest first and
     relabelled from 0; GeocodeClusters.labels gives the label of every
     candidate. clusters() always returns a GeocodeClusters (empty for no
-    candidates).
+    candidates); a single candidate goes through the method too, so with
+    min_samples above 1 it is noise.
   - Cluster is a frozen dataclass with __len__, generic in the collection
     type. Cluster.location is now Cluster.members; Cluster.providers
     ("which providers agree") and Cluster.medoid are new, and
@@ -197,6 +204,8 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     30 days, HERE full for 30 days, everything else full.
 
   Tools
+  - Tests run without pycountry too (ERRORGEOPY_WITHOUT_PYCOUNTRY=1, also
+    in CI).
   - A command line: `errorgeopy geocode` and `errorgeopy reverse` (or
     `python -m errorgeopy`), queries from arguments, a CSV file or
     standard input, out as text, GeoJSON, CSV per candidate or a summary

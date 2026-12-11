@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 import os
+import sys
 from typing import Any, TypeVar
 
 import pytest
+
+if os.environ.get("ERRORGEOPY_WITHOUT_PYCOUNTRY"):
+    # Test as if the countries extra were not installed.
+    sys.modules["pycountry"] = None  # type: ignore[assignment]
+
 from geopy.location import Location as GeopyLocation
 from geopy.point import Point as GeopyPoint
 

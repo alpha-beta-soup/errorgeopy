@@ -128,3 +128,16 @@ def test_linkage_matrix_shape():
     assert Z.shape == (5, 4)
     with pytest.raises(ValueError):
         linkage_matrix(np.array([[0.0, 0.0]]))
+
+
+def test_one_candidate_is_clustered_by_the_method() -> None:
+    from errorgeopy import Geocode
+
+    from .conftest import make_candidate
+
+    one = Geocode([make_candidate("a", 0, 0, "A")])
+    assert one.clusters(epsilon=100).labels.tolist() == [0]
+    noise = one.clusters(epsilon=100, min_samples=2)
+    assert noise.labels.tolist() == [-1] and len(noise) == 0
+    custom = one.clusters(method=lambda X: np.full(len(X), -1, dtype=np.int64))
+    assert custom.labels.tolist() == [-1]

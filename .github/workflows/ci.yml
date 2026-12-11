@@ -26,6 +26,10 @@ jobs:
           python -m pip install -e ".[test]"
       - name: Test (offline)
         run: pytest --cov --cov-report=term-missing
+      - name: Test without pycountry (the countries extra)
+        run: pytest -q
+        env:
+          ERRORGEOPY_WITHOUT_PYCOUNTRY: "1"
 
   lint:
     name: Lint and type-check

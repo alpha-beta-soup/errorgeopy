@@ -14,6 +14,7 @@ from errorgeopy import (
     Candidate,
     Geocode,
     components_of,
+    iso,
     register_components,
 )
 from errorgeopy.components import registered_services
@@ -276,10 +277,15 @@ FULL = {
 def test_components_mappings(
     service: str, raw: dict[str, Any], expected: dict[str, str | None]
 ) -> None:
-    # Subregions are checked in their own test below.
+    # Subregions are checked in their own test below. Without pycountry,
+    # codes resolve only when sent in a form that needs no lookup ("NZ",
+    # "NZ-WGN", not "NZL" or a name); tests/test_iso.py covers that.
+    skip: tuple[str, ...] = ("subregion",)
+    if not iso.has_pycountry():
+        skip = ("subregion", "region_code", "country_code")
     found = components_of(service, raw)
-    assert {k: v for k, v in found.items() if not k.startswith("subregion")} == {
-        k: v for k, v in expected.items() if not k.startswith("subregion")
+    assert {k: v for k, v in found.items() if not k.startswith(skip)} == {
+        k: v for k, v in expected.items() if not k.startswith(skip)
     }
 
 

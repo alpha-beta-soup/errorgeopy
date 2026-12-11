@@ -114,6 +114,7 @@ result.by_provider("ArcGIS")  # one provider's answers
 result.first_choices()  # each provider's best-ranked answer only
 result.at_least(Precision.STREET)  # drop suburb-level and vaguer answers
 result.at_most(Precision.LOCALITY)  # drop streets and addresses
+result.exactly(Precision.LOCALITY)  # places only
 result.confident(0.9)  # only answers whose provider is at least 90% sure
 
 # Disagreement among the providers' precise first choices, one vote each.
@@ -137,7 +138,7 @@ result.first_choices().agreement(1000)  # 0.62; Photon's is the station
 result.first_choices(Precision.LOCALITY).agreement(1000)  # 0.75; its suburb
 ```
 
-The same holds for reverse geocoding: `dedupe()`, `by_provider()`, `first_choices()`, `at_least()`, `at_most()` and `confident()` all return a `ReverseGeocode`, so `result.dedupe().extract(...)` and `result.at_least(Precision.POINT).addresses` both work.
+The same holds for reverse geocoding: `dedupe()`, `by_provider()`, `first_choices()`, `at_least()`, `at_most()`, `exactly()` and `confident()` all return a `ReverseGeocode`, so `result.dedupe().extract(...)` and `result.at_least(Precision.POINT).addresses` both work.
 
 ### Match precision
 
@@ -152,7 +153,7 @@ Providers describe how precisely they matched a query in their own terms: ArcGIS
 | `REGION` | county, state, country |
 | `UNKNOWN` | the provider did not say, or errorgeopy cannot read it |
 
-`result.precisions` lists each answer's precision, and `at_least()`, `at_most()` and `first_choices(precision)` filter on it. `at_least()` keeps `UNKNOWN` only when asked for `UNKNOWN` itself; `at_most()` never keeps it.
+`result.precisions` lists each answer's precision, and `at_least()`, `at_most()`, `exactly()` and `first_choices(precision)` filter on it. `at_least()` keeps `UNKNOWN` only when asked for `UNKNOWN` itself; `at_most()` never keeps it.
 
 Mappings for Nominatim, Photon, ArcGIS, Geocode.earth (and so Pelias), OpenCage, HERE, MapBox and Geocodio are tested against responses recorded from the live services; GoogleV3 follows its documentation. Anything else is `UNKNOWN`, and `register_precision(name, func)` adds your own. ArcGIS only reports its `Addr_type` when asked, so the pool requests it unless you set `out_fields` yourself.
 
@@ -366,6 +367,8 @@ result.explore(boxes=False)  # layers: hull, circle, ellipse, medoid_circle, box
 
 Results also have `__geo_interface__`, so other GeoJSON-aware libraries accept them directly.
 
+Answers either side of the 180° meridian (Fiji, Chukotka, the Aleutians) are measured correctly, since the local projection is centred on the circular mean of their longitudes. Shapes returned in longitude and latitude (hulls, circles, ellipses) are not split there, though, so a hull around 179.99 and -179.99 is drawn by most map libraries as a band around the world.
+
 `explore()` colours each answer by provider (or by cluster) and rings the medoid. Its layers, each switched on and off in the map's layer control and left out altogether by passing False, are the bounding circle, convex hull, 95% covariance ellipse, 75% medoid circle and each provider's own box; the boxes start switched off, since many answers make many boxes. A reverse result also shows the point asked about, with a line to each answer. A circle or ellipse with a radius over 2,500 km (`errorgeopy.explore.MAX_SHAPE_RADIUS`, usually because of an answer on the wrong continent) is listed as too large rather than drawn distorted: filter the outlier out first, for example with `result.clusters()[0].members.explore()`.
 
 A saved map opened straight from disk shows "access blocked" tiles, because OpenStreetMap's tile servers want a Referer and browsers send none for `file://` pages: view it in a notebook, serve it (`python -m http.server`, then `http://localhost:8000/map.html`), or pass `tiles=` another provider.
@@ -430,7 +433,7 @@ In a batch each provider sends one request at a time by default. `concurrency` k
 
 `GeocoderPool(cache=...)` names a SQLite file (or an `errorgeopy.Cache`) in which providers' answers are kept, keyed by provider, configuration, method, arguments and query, so re-running a batch, or geocoding the same address again next week, sends no requests. "No match" is cached; failures are not. `Cache(path, max_age=...)` expires old entries, since providers' answers do change over time.
 
-Providers differ in what they let you keep. A `cache` setting per provider says what the cache may store of its answers: `full` (the default), `point` (coordinates only, so a cached candidate has no address, precision or components) or `off`, optionally with a `max_age` in seconds. The defaults follow the providers' published terms: ArcGIS forbids storing results unless the request pays for storage, so it is `off`; Google allows coordinates for 30 days, so it is `point` with a `max_age`; Mapbox forbids caching results from the temporary endpoint geopy uses, so it is `off`; HERE allows results for 30 days, so it is `full` with a `max_age`; Nominatim asks that results be cached. Check the terms of each provider you use before keeping a cache on disk, and override the default when your licence differs:
+Providers differ in what they let you keep. A `cache` setting per provider says what the cache may store of its answers: `full` (the default), `point` (coordinates only, so a cached candidate has no address, precision, confidence, components or box) or `off`, optionally with a `max_age` in seconds. Under `point`, an answer is complete when it is fetched and bare when it comes back from the cache, so the same query can measure differently on a second run: precision filters, `contradiction()` and component agreement see that provider's answers as unknown. The defaults follow the providers' published terms: ArcGIS forbids storing results unless the request pays for storage, so it is `off`; Google allows coordinates for 30 days, so it is `point` with a `max_age`; Mapbox forbids caching results from the temporary endpoint geopy uses, so it is `off`; HERE allows results for 30 days, so it is `full` with a `max_age`; Nominatim asks that results be cached. Check the terms of each provider you use before keeping a cache on disk, and override the default when your licence differs:
 
 ```yaml
 ArcGIS:
@@ -509,6 +512,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest                 # offline tests, run in CI on every push
 pytest -m network      # tests against live providers, run weekly in CI
+ERRORGEOPY_WITHOUT_PYCOUNTRY=1 pytest  # as if the countries extra were not installed
 ruff check . && ruff format --check . && mypy
 python docs/make_figure.py       # regenerate the README figure
 python docs/make_dendrogram.py   # ... and the clustering tree

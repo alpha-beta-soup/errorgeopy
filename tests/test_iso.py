@@ -16,7 +16,13 @@ from errorgeopy.components import components_of
 
 from .conftest import make_location
 
-pytest.importorskip("pycountry")
+
+@pytest.fixture(autouse=True)
+def needs_pycountry(request: pytest.FixtureRequest) -> None:
+    """Skips the tests that need pycountry when it is not installed; the
+    tests of behaviour without it (``no_pycountry``) run either way."""
+    if "no_pycountry" not in request.fixturenames and not iso.has_pycountry():
+        pytest.skip("needs pycountry (the countries extra)")
 
 
 @pytest.fixture

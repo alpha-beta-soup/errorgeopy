@@ -3,8 +3,8 @@
 Every function takes an ``(n, 2)`` array of projected coordinates in metres
 and returns an ``(n,)`` integer array of cluster labels, ``-1`` meaning
 noise (a point that belongs to no cluster). The functions know nothing about
-geocoding; :mod:`errorgeopy.location` turns labels into clusters of candidate
-locations.
+geocoding; :class:`errorgeopy.GeocodeClusters` turns labels into clusters of
+candidates.
 """
 
 from __future__ import annotations

@@ -453,3 +453,14 @@ def test_at_most():
     ]
     assert len(g.at_most(Precision.UNKNOWN)) == 0
     assert isinstance(g.at_most(Precision.STREET), Geocode)
+
+
+def test_exactly():
+    g = petone()
+    assert g.exactly(Precision.LOCALITY).addresses == [
+        "Petone (suburb)",
+        "Petone (suburb)",
+    ]
+    assert isinstance(g.exactly(Precision.STREET), Geocode)
+    for p in Precision:
+        assert g.exactly(p).first_choices().candidates == g.first_choices(p).candidates

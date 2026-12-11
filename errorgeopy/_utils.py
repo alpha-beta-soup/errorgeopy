@@ -66,23 +66,16 @@ def geopy_point_to_shapely_point(point: GeopyPoint) -> Point:
     return Point(point.longitude, point.latitude, point.altitude)
 
 
-def geopy_points_to_shapely_points(points: Iterable[GeopyPoint]) -> list[Point]:
-    """Converts ``geopy.point.Point`` objects to ``shapely.geometry.Point``
-    objects.
-    """
-    return [geopy_point_to_shapely_point(p) for p in points]
-
-
-def geopy_points_to_xyz(points: Iterable[GeopyPoint]) -> list[tuple[float, ...]]:
-    """Converts ``geopy.point.Point`` objects to (longitude, latitude,
-    altitude) tuples.
-    """
-    return [geopy_point_to_shapely_point(p).coords[0] for p in points]
-
-
 # --------------------------------------------------------------------------- #
 # Projection
 # --------------------------------------------------------------------------- #
+
+
+def mean_longitude(longitudes: Sequence[float]) -> float:
+    """The mean of longitudes as angles, in degrees from -180 to 180, so that
+    179.9 and -179.9 average to 180 rather than 0."""
+    radians = np.radians(np.asarray(longitudes, dtype=np.float64))
+    return float(np.degrees(np.arctan2(np.sin(radians).mean(), np.cos(radians).mean())))
 
 
 def local_crs(lon: float, lat: float) -> CRS:

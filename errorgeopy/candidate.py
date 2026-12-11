@@ -123,8 +123,10 @@ class Candidate:
         unknown = set(self.components) - set(COMPONENTS)
         if unknown:
             raise TypeError(f"unknown address components: {sorted(unknown)}")
-        for key in COMPONENTS:
-            self.components.setdefault(key, None)
+        # A copy, so the caller's dict is neither filled in nor shared.
+        object.__setattr__(
+            self, "components", {key: self.components.get(key) for key in COMPONENTS}
+        )
 
     @classmethod
     def from_location(
@@ -341,8 +343,9 @@ class CandidateCollection:
     @property
     def candidates(self) -> list[Candidate]:
         """The candidates, in the order the providers are configured and, for
-        a provider returning several results, in the provider's own order."""
-        return self._candidates
+        a provider returning several results, in the provider's own order.
+        A copy: changing it does not change the collection."""
+        return list(self._candidates)
 
     @property
     def locations(self) -> list[GeopyLocation]:
@@ -417,6 +420,12 @@ class CandidateCollection:
         """
         return self._new(c for c in self._candidates if c.precision >= precision)
 
+    def exactly(self: C, precision: Precision) -> C:
+        """The candidates located at exactly ``precision``, as a collection of
+        the same type. ``result.exactly(p).first_choices()`` is
+        ``result.first_choices(p)``."""
+        return self._new(c for c in self._candidates if c.precision is precision)
+
     def at_most(self: C, precision: Precision) -> C:
         """The candidates located no more precisely than ``precision``, as a
         collection of the same type: the counterpart of :meth:`at_least`.
@@ -477,7 +486,8 @@ class CandidateCollection:
 
     def features(self) -> list[dict[str, Any]]:
         """The candidates as GeoJSON Feature dictionaries, with ``provider``,
-        ``rank``, ``address`` and ``precision`` properties, plus ``query``
+        ``rank``, ``address``, ``precision`` and ``confidence`` properties,
+        plus ``query``
         (as a string) when the collection has one."""
         return [c.feature(**self._query_property()) for c in self._candidates]
 
@@ -520,8 +530,10 @@ class CandidateCollection:
         m: folium.Map | None = None,
     ) -> folium.Map:
         """A ``folium.Map`` of the candidates coloured by provider, with the
-        medoid ringed and the bounding circle and convex hull outlined; for
-        a reverse result, the point asked about and a line to each answer.
+        medoid ringed, and layers for the bounding circle, convex hull, 95%
+        covariance ellipse, medoid circle and the providers' own boxes (the
+        boxes start hidden; pass False to leave a layer out); for a reverse
+        result, the point asked about and a line to each answer.
         For a notebook, or ``.save("map.html")`` and serve the file (the
         default tiles are refused to a page opened from disk; see
         :mod:`errorgeopy.explore`). Needs folium:
@@ -553,7 +565,7 @@ class CandidateCollection:
         if "projection" not in self._cache:
             lons = [p.longitude for p in self.points]
             lats = [p.latitude for p in self.points]
-            crs = _utils.local_crs(sum(lons) / len(lons), sum(lats) / len(lats))
+            crs = _utils.local_crs(_utils.mean_longitude(lons), sum(lats) / len(lats))
             self._cache["projection"] = _utils.projection_functions(crs)
         forward, inverse = self._cache["projection"]
         return forward, inverse
