@@ -35,3 +35,7 @@ configuration.yml
 .vscode/
 .idea/
 .DS_Store
+
+# local secrets and provider configuration
+.env
+config.local.yml
