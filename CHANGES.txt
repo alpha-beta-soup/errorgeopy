@@ -151,7 +151,10 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     scorer through consensus_by()), similarities, similarity(scorer)
     (mean pairwise token_sort_ratio by default),
     displacements (metres from the query point to each answer) and
-    nearest.
+    nearest. nearest passes over answers whose position is the query
+    point sent back: ArcGIS does this when the point falls on the address
+    it matches (its raw X, Y equal InputX, InputY) and sends no other
+    position for the address, so its 0 m would always win.
   - dedupe() returns a ReverseGeocode, and extract() returns
     (Candidate, score) pairs with float scores. extract() scores with
     token_set_ratio by default, not WRatio, which gave any address

@@ -9,7 +9,7 @@ Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 
 - [ ] Silent providers: record which providers were asked, returned no match, or failed (and a response rate) on `Geocode`/`ReverseGeocode`, through views, GeoJSON and the CLI summary. Today a query only one of five providers answered can score perfect agreement.
 - [ ] Batch report: per provider across many results, its no-match rate, typical distance from the medoid, how often it is the odd one out, its precision mix. With a CLI triage filter (`--worse-than contradiction>0.3`) that writes only the queries needing a person.
-- [ ] ArcGIS reverse reports the point asked about as its answer's position (0 m displacement at most points), so `displacements` and `nearest` say nothing about it. Check whether its raw response holds the matched address's own location.
+- [x] ArcGIS reverse reports the point asked about as its answer's position when the point falls on the matched address. Checked live: its raw `X`/`Y` then equal `InputX`/`InputY` and no other position is sent (`locationType=street` gives the street-side point; geopy cannot send it anyway). Documented, and `nearest` passes over such echoes.
 - [ ] Shapes across the 180° meridian: distances are right, but WGS84 hulls and circles are not split there.
 - [ ] Maybe: `dissent()` (how measures change leaving each provider out); free official geocoders geopy wraps (BANFrance, DataBC); a demo tab for a pasted batch.
 

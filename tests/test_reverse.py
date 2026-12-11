@@ -1,9 +1,11 @@
+from typing import Any
+
 import pytest
 from rapidfuzz import fuzz
 
 from errorgeopy import Candidate, ReverseGeocode
 
-from .conftest import make_candidate, some
+from .conftest import make_candidate, make_location, some
 
 
 def test_construction(petone):
@@ -313,6 +315,83 @@ def test_displacements_edge_cases(petone):
     assert ReverseGeocode(query=(0, 0)).nearest is None
     with pytest.raises(ValueError, match="not a point"):
         _ = ReverseGeocode(petone, query="Petone").displacements
+
+
+# Trimmed from ArcGIS reverseGeocode responses (Dec 2026), parsed by geopy's
+# own ArcGIS parser. On a matched address ArcGIS sends the point asked about
+# back as the answer's position (X, Y equal InputX, InputY); a point of
+# interest keeps its own position.
+_ARCGIS_DOWNING = {
+    "location": {"x": -0.1276, "y": 51.5034},
+    "address": {
+        "Match_addr": "11 Downing Street, Saint James's, Westminster, London, "
+        "England, SW1A 2AB",
+        "Address": "11 Downing Street",
+        "City": "London",
+        "Region": "England",
+        "Postal": "SW1A 2AB",
+        "CountryCode": "GBR",
+        "Addr_type": "PointAddress",
+        "X": -0.1276,
+        "Y": 51.5034,
+        "InputX": -0.1276,
+        "InputY": 51.5034,
+    },
+}
+_ARCGIS_CHOPT = {
+    "location": {"x": -73.98571, "y": 40.748414},
+    "address": {
+        "Match_addr": "Chopt Creative Salad",
+        "Address": "17 W 33rd St",
+        "City": "New York",
+        "Region": "New York",
+        "Postal": "10001",
+        "CountryCode": "USA",
+        "Addr_type": "POI",
+        "X": -73.98571,
+        "Y": 40.748414,
+        "InputX": -73.9857,
+        "InputY": 40.7484,
+    },
+}
+
+
+def _arcgis(response: dict[str, Any]) -> Candidate:
+    from geopy.geocoders import ArcGIS
+
+    location = ArcGIS()._parse_reverse(response, exactly_one=True)
+    return Candidate.from_location(location, "ArcGIS")
+
+
+def test_nearest_passes_over_an_answer_that_echoes_the_query():
+    arcgis = _arcgis(_ARCGIS_DOWNING)
+    other = make_candidate("10 Downing Street, London", 51.50341, -0.12772, "Other")
+    result = ReverseGeocode([arcgis, other], query=(51.5034, -0.1276))
+    d = result.displacements
+    assert d[0] == 0, "the echoed answer is still reported at 0 m"
+    assert 5 < d[1] < 15
+    assert result.nearest is other
+    assert ReverseGeocode([arcgis], query=(51.5034, -0.1276)).nearest is None
+
+
+def test_nearest_keeps_an_arcgis_answer_with_its_own_position():
+    arcgis = _arcgis(_ARCGIS_CHOPT)
+    other = make_candidate("Empire State Building", 40.74844, -73.98566, "Other")
+    result = ReverseGeocode([other, arcgis], query=(40.7484, -73.9857))
+    assert result.displacements[1] == pytest.approx(1.7, abs=0.2)
+    assert result.nearest is arcgis
+
+
+def test_an_answer_without_input_coordinates_is_not_an_echo():
+    """Only the raw response says whether a position is an echo: an answer
+    exactly at the query is nearest when nothing says otherwise."""
+    exact = make_candidate("Here", 51.5034, -0.1276, "Test")
+    bare = Candidate(
+        make_location("x", 51.5034, -0.1276, {"X": "a", "Y": 1, "InputX": "a"}), "B"
+    )
+    other = make_candidate("There", 51.50341, -0.12772, "Other")
+    assert ReverseGeocode([other, exact], query=(51.5034, -0.1276)).nearest is exact
+    assert ReverseGeocode([other, bare], query=(51.5034, -0.1276)).nearest is bare
 
 
 # --------------------------------------------------------------------------- #

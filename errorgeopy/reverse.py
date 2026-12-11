@@ -20,6 +20,7 @@ Fuzzy string matching is provided by rapidfuzz.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Callable
 
 from geopy.point import Point as GeopyPoint
@@ -32,6 +33,34 @@ from errorgeopy.candidate import Candidate, CandidateCollection
 
 Scorer = Callable[..., float]
 Processor = Callable[[str], str]
+
+
+def _echoes_input(candidate: Candidate) -> bool:
+    """Whether the candidate's position is the input point sent back by the
+    provider rather than a position of the feature it names.
+
+    ArcGIS's ``reverseGeocode`` reports the coordinates it was asked about
+    as ``InputX``/``InputY`` and the answer's as ``X``/``Y``. When the
+    point falls on the matched address (seen for ``PointAddress`` matches
+    at the default ``rooftop`` location type, for points on the building)
+    the two are identical: the response holds no other position for the
+    address. Asking with ``locationType=street`` moves the answer to the
+    street-side access point, and ``featureTypes=PointAddress`` returns
+    the rooftop point only for inputs off the building; geopy sends
+    neither, and neither gives the address's own position for a point on
+    it. Other providers send no input coordinates, so this is False for
+    them.
+    """
+    raw = candidate.raw
+    if not isinstance(raw, Mapping):
+        return False
+    x, y = _utils.finite_number(raw.get("X")), _utils.finite_number(raw.get("Y"))
+    if x is None or y is None:
+        return False
+    return (x, y) == (
+        _utils.finite_number(raw.get("InputX")),
+        _utils.finite_number(raw.get("InputY")),
+    )
 
 
 class ReverseGeocode(CandidateCollection):
@@ -176,6 +205,16 @@ class ReverseGeocode(CandidateCollection):
         provider moved to find something to name. Empty if there is no query
         or there are no candidates; raises ``ValueError`` if the query cannot
         be read as a point.
+
+        ArcGIS's 0 m is usually not a distance. When the point asked about
+        falls on the address ArcGIS matches (a ``PointAddress``, at the
+        default ``rooftop`` location type), it returns the point asked about
+        as the answer's position: ``X`` and ``Y`` in its raw response equal
+        ``InputX`` and ``InputY``. It sends no other position for the
+        address, so the 0 m says "this point is on that address" rather
+        than how far away the address is. Its points of interest and street
+        addresses do carry their own positions. :attr:`nearest` passes over
+        such echoed answers.
         """
         if self._query is None or not self._candidates:
             return []
@@ -189,11 +228,23 @@ class ReverseGeocode(CandidateCollection):
     @property
     def nearest(self) -> Candidate | None:
         """The candidate nearest the point that was asked about (the first
-        such on ties), or None if there is no query or no candidates."""
+        such on ties), or None if there is no query or no candidates.
+
+        Answers whose position is the point asked about, sent back by the
+        provider in place of one of its own (ArcGIS on a matched address;
+        see :attr:`displacements`), are passed over: they would always be
+        nearest, at 0 m, whichever address they named. None if every answer
+        is one of those.
+        """
         displacements = self.displacements
-        if not displacements:
+        ranked = [
+            (metres, i)
+            for i, metres in enumerate(displacements)
+            if not _echoes_input(self._candidates[i])
+        ]
+        if not ranked:
             return None
-        return self._candidates[displacements.index(min(displacements))]
+        return self._candidates[min(ranked)[1]]
 
     def extract(
         self,
