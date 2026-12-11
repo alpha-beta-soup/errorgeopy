@@ -102,7 +102,7 @@
     </div>
     <div class="control">
       <label for="epsilon" id="epsilon-label" title="DBSCAN groups candidates that are within this distance of another member of the same cluster. Smaller values split the candidates into more clusters; a candidate with no neighbour within this distance forms a cluster of its own.">Cluster neighbourhood (DBSCAN) &#9432;</label><output id="epsilon-out">1000 m</output>
-      <input id="epsilon" title="Cluster distance, in metres." type="range" min="100" max="10000" step="100" value="1000">
+      <input id="epsilon" title="Cluster distance: 100 m to 10,000 km, on a logarithmic scale." type="range" min="0" max="1000" step="1" value="200">
       <div class="toggle">Cluster by
         <label><input type="radio" name="method" value="dbscan" checked> DBSCAN</label>
         <label title="Complete linkage: a group's members are all within the cut distance of each other. The merge distances listed below are the heights at which this tree joins groups; the clusters change only when the cut crosses one of them."><input type="radio" name="method" value="hierarchical"> hierarchical &#9432;</label>
@@ -319,9 +319,9 @@ function drawTree(d) {
     paths += `<path class="branch" d="M${x[a].toFixed(1)},${y[a].toFixed(1)}V${yk.toFixed(1)}H${x[b].toFixed(1)}V${y[b].toFixed(1)}"><title>joined at ${fmtMetres(h)}</title></path>`;
   });
   let axis = "";
-  [0, 10, 100, 1000, 10000, 100000, 1000000].filter(t => t <= maxH * 1.05).forEach(t => {
+  [0, 10, 100, 1000, 10000, 100000, 1000000, 10000000].filter(t => t <= maxH * 1.05).forEach(t => {
     const ty = yOf(t);
-    axis += `<line x1="${left}" x2="${W - right}" y1="${ty}" y2="${ty}"/><text x="${left - 4}" y="${ty + 3}" text-anchor="end">${t === 0 ? "0" : t >= 1000 ? t / 1000 + " km" : t + " m"}</text>`;
+    axis += `<line x1="${left}" x2="${W - right}" y1="${ty}" y2="${ty}"/><text x="${left - 4}" y="${ty + 3}" text-anchor="end">${t === 0 ? "0" : t >= 1000 ? (t / 1000).toLocaleString("en") + " km" : t + " m"}</text>`;
   });
   const r = Math.max(2, Math.min(5, step / 2 - 0.5));
   const leaves = order.map(i => {
@@ -329,7 +329,7 @@ function drawTree(d) {
     return `<circle cx="${x[i].toFixed(1)}" cy="${y[i].toFixed(1)}" r="${r}" fill="${colourFor(p)}" stroke="#fff" stroke-width="1"><title>${p.provider} #${p.rank}: ${p.address}</title></circle>`;
   }).join("");
   const hierarchical = document.querySelector("input[name=method]:checked").value === "hierarchical";
-  const cut = Number($("epsilon").value);
+  const cut = epsMetres();
   const cutLine = hierarchical ? `<line class="cut" x1="${left}" x2="${W - right}" y1="${yOf(cut)}" y2="${yOf(cut)}"/><text class="cut-label" x="${W - right}" y="${yOf(cut) - 3}" text-anchor="end">cut ${fmtMetres(cut)}</text>` : "";
   box.innerHTML = `<h2>Tree <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:normal">complete linkage · click to cut</span></h2>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Dendrogram of the candidates">
@@ -339,16 +339,29 @@ function drawTree(d) {
     const svg = e.currentTarget, pt = svg.createSVGPoint();
     pt.x = e.clientX; pt.y = e.clientY;
     const py = pt.matrixTransform(svg.getScreenCTM().inverse()).y;
-    const metres = Math.min(10000, Math.max(100, Math.round(hOf(py) / 100) * 100));
     document.querySelector("input[name=method][value=hierarchical]").checked = true;
     $("epsilon-label").firstChild.textContent = "Cluster cut distance (complete linkage) ";
-    $("epsilon").value = metres;
-    $("epsilon-out").textContent = metres + " m";
+    setEps(sig2(hOf(py), Math.round));
     geocode();
   });
 }
 
-function fmtMetres(m) { return m == null ? "–" : m >= 10000 ? (m / 1000).toFixed(1) + " km" : m >= 100 ? Math.round(m) + " m" : m.toFixed(1) + " m"; }
+// The cut distance slider is logarithmic: positions 0 to 1000 span 100 m to
+// 10,000 km, and distances are rounded to two significant figures. A distance
+// set by clicking the tree or a merge chip is kept exactly until the slider
+// moves, so a cut just above a merge stays above it.
+const EPS_MIN = 2, EPS_MAX = 7;
+let epsExact = null;
+function sig2(m, round) { const p = 10 ** (Math.floor(Math.log10(Math.max(m, 1))) - 1); return round(m / p) * p; }
+function epsMetres() { return epsExact ?? sig2(10 ** (EPS_MIN + (EPS_MAX - EPS_MIN) * Number($("epsilon").value) / 1000), Math.round); }
+function setEps(metres) {
+  const m = Math.min(10 ** EPS_MAX, Math.max(10 ** EPS_MIN, metres));
+  $("epsilon").value = Math.round((Math.log10(m) - EPS_MIN) / (EPS_MAX - EPS_MIN) * 1000);
+  epsExact = m;
+  $("epsilon-out").textContent = fmtMetres(epsMetres());
+}
+
+function fmtMetres(m) { return m == null ? "–" : m >= 100000 ? Math.round(m / 1000).toLocaleString("en") + " km" : m >= 10000 ? (m / 1000).toFixed(1) + " km" : m >= 100 ? Math.round(m) + " m" : m.toFixed(1) + " m"; }
 function pct(x) { return x == null ? "–" : Math.round(x * 100) + "%"; }
 function sameFeature(feature, other) { return !!other && feature.properties.provider === other.properties.provider && feature.properties.rank === other.properties.rank; }
 
@@ -420,9 +433,7 @@ function render() {
   $("scales").innerHTML = scalesRows(d);
   drawTree(d);
   $("scales").querySelectorAll(".chip").forEach(chip => chip.addEventListener("click", () => {
-    const metres = Math.min(10000, Math.ceil((Number(chip.dataset.metres) + 1) / 100) * 100);
-    $("epsilon").value = metres;
-    $("epsilon-out").textContent = metres + " m";
+    setEps(sig2(Number(chip.dataset.metres) + 1, Math.ceil));
     geocode();
   }));
   if (bounds.length) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
@@ -434,7 +445,7 @@ async function geocode() {
   if (!q) return;
   $("go").disabled = true;
   try {
-    const params = { q, distance: $("distance").value, epsilon: $("epsilon").value, first: $("first").checked ? "1" : "0", method: document.querySelector("input[name=method]:checked").value, ...providerParams() };
+    const params = { q, distance: $("distance").value, epsilon: epsMetres(), first: $("first").checked ? "1" : "0", method: document.querySelector("input[name=method]:checked").value, ...providerParams() };
     if ($("confident").checked) params.min_confidence = $("confidence").value / 100;
     current = await api("/api/geocode", params);
     render();
@@ -515,7 +526,8 @@ async function reverse(latlng) {
 $("form").addEventListener("submit", e => { e.preventDefault(); geocode(); });
 for (const id of ["distance", "epsilon"]) {
   $(id).addEventListener("input", () => {
-    $(id + "-out").textContent = $(id).value + " m";
+    if (id === "epsilon") epsExact = null;
+    $(id + "-out").textContent = id === "epsilon" ? fmtMetres(epsMetres()) : $(id).value + " m";
     clearTimeout(timer);
     timer = setTimeout(() => current && geocode(), 250);
   });
