@@ -50,8 +50,38 @@ def test_claimed_radii_from_boxes_and_precision() -> None:
     assert some(box) == pytest.approx(100 * math.sqrt(2), rel=0.01)
     assert street == TYPICAL_RADII[Precision.STREET]
     assert unknown is None
-    assert g.claimed_radii(fallback=None)[1:] == [None, None]
-    assert g.claimed_radii(fallback={Precision.UNKNOWN: 7})[2] == 7.0
+    assert g.claimed_radii(typical=None)[1:] == [None, None]
+    assert g.claimed_radii(typical={Precision.UNKNOWN: 7})[2] == 7.0
+
+
+def test_typical_radius_is_a_floor_for_boxes() -> None:
+    # A street matched as one short OpenStreetMap segment: its 30 m box
+    # claims the typical street radius, and a wide box keeps its own.
+    g = Geocode(
+        [
+            answer(0, 0, Precision.STREET, square(0, 0, 30)),
+            answer(10, 0, Precision.STREET, square(10, 0, 1000)),
+            answer(20, 0, Precision.UNKNOWN, square(20, 0, 30)),
+        ]
+    )
+    segment, wide, unknown = g.claimed_radii()
+    assert segment == TYPICAL_RADII[Precision.STREET]
+    assert some(wide) == pytest.approx(1000 * math.sqrt(2), rel=0.01)
+    assert some(unknown) == pytest.approx(30 * math.sqrt(2), rel=0.01)
+    assert some(g.claimed_radii(typical=None)[0]) == pytest.approx(
+        30 * math.sqrt(2), rel=0.01
+    )
+
+
+def test_street_segments_1_km_apart_do_not_contradict() -> None:
+    segments = Geocode(
+        [
+            answer(0, 0, Precision.STREET, square(0, 0, 20)),
+            answer(900, 0, Precision.STREET, square(900, 0, 20)),
+        ]
+    )
+    assert segments.contradiction() == 0.0
+    assert segments.contradiction(typical=None) == 1.0
 
 
 def test_typical_radii_grow_as_precision_falls() -> None:

@@ -58,7 +58,8 @@ TYPICAL_RADII: Mapping[Precision, float] = {
     Precision.REGION: 50000.0,
 }
 """A rough radius in metres within which an answer of each precision lies,
-for answers whose provider sent no bounding box: a rooftop to within 10 m,
+used as the least radius an answer claims, and the whole of it when its
+provider sent no bounding box: a rooftop to within 10 m,
 an interpolated address 50 m, a street 500 m, a suburb or town 2.5 km and a
 region 50 km. A rule of thumb, not a measurement; pass your own to
 :meth:`~errorgeopy.CandidateCollection.claimed_radii`. ``UNKNOWN`` has

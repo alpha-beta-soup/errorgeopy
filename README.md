@@ -352,9 +352,10 @@ a kilometre for "is this the same neighbourhood?".
 Two more measures need no distance at all. `contradiction()` asks whether
 the disagreement matters, given what each provider claimed: two answers 2 km
 apart are compatible as suburb matches and contradictory as rooftops. Each
-answer gets a claimed radius, half the diagonal of its bounding box or,
-without one, a rule-of-thumb radius for its precision (`TYPICAL_RADII`), and
-a pair contradicts when it is further apart than the sum of their radii.
+answer gets a claimed radius: half the diagonal of its bounding box, but at
+least a rule-of-thumb radius for its precision (`TYPICAL_RADII`: 500 m for
+a street), since OpenStreetMap's box for a street is one short segment of
+it. A pair contradicts when it is further apart than the sum of their radii.
 `cluster_entropy()` says how split the answers are, cutting the tree at its
 natural distance:
 
@@ -363,7 +364,7 @@ result.claimed_radii()  # [14.2, 2500.0, None, ...]: metres, from boxes or preci
 result.displacement_ratios()  # (n, n): distance / (r_i + r_j); over 1 contradicts
 result.contradiction()  # share of pairs that contradict, 0 to 1
 result.first_choices().contradiction()  # ... one answer per provider
-result.contradiction(fallback=None)  # boxes only, no rule of thumb
+result.contradiction(typical=None)  # boxes only, no rule of thumb
 
 result.cluster_entropy()  # 0.35 for High Street: 0 all together, 1 all apart
 result.cluster_entropy(distance=500)  # ... at a cut of your choosing

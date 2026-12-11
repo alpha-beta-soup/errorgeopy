@@ -765,34 +765,41 @@ class CandidateCollection:
     # ------------------------------------------------------------------ #
 
     def claimed_radii(
-        self, fallback: Mapping[Precision, float] | None = TYPICAL_RADII
+        self, typical: Mapping[Precision, float] | None = TYPICAL_RADII
     ) -> list[float | None]:
         """How vague each provider says its answer is, as a radius in metres:
-        half the diagonal of the candidate's :attr:`~Candidate.bbox`, or,
-        for a candidate without a box, ``fallback[candidate.precision]``.
-        None where neither is available.
+        the larger of half the diagonal of the candidate's
+        :attr:`~Candidate.bbox` and ``typical[candidate.precision]``, or
+        whichever of the two there is. None where neither is available.
+
+        The typical radius is a floor because a box can be far smaller than
+        the place matched: OpenStreetMap maps a street as many short
+        segments, so Nominatim and Photon match one segment of a long
+        street, with a box tens of metres across, although any point on the
+        street would answer the query as well.
 
         Args:
-            fallback: a radius in metres for each :class:`Precision`, for
-                candidates without a box. Defaults to
-                :data:`~errorgeopy.TYPICAL_RADII`, a rule of thumb; None
-                uses boxes only.
+            typical: a radius in metres for each :class:`Precision`.
+                Defaults to :data:`~errorgeopy.TYPICAL_RADII`, a rule of
+                thumb; None uses boxes only.
         """
         radii: list[float | None] = []
         for c in self._candidates:
+            floor = None
+            if typical is not None and c.precision in typical:
+                floor = float(typical[c.precision])
             if c.bbox is not None:
                 west, south, east, north = c.bbox
                 sw = self._to_local(Point(west, south))
                 ne = self._to_local(Point(east, north))
-                radii.append(float(sw.distance(ne)) / 2)
-            elif fallback is not None and c.precision in fallback:
-                radii.append(float(fallback[c.precision]))
+                box = float(sw.distance(ne)) / 2
+                radii.append(box if floor is None else max(box, floor))
             else:
-                radii.append(None)
+                radii.append(floor)
         return radii
 
     def displacement_ratios(
-        self, fallback: Mapping[Precision, float] | None = TYPICAL_RADII
+        self, typical: Mapping[Precision, float] | None = TYPICAL_RADII
     ) -> NDArray[np.float64]:
         """An ``(n, n)`` matrix of the distance between each pair of
         candidates divided by the sum of their :meth:`claimed_radii`: below
@@ -804,7 +811,7 @@ class CandidateCollection:
         distinct answers that both claim a radius of 0.
 
         Args:
-            fallback: as for :meth:`claimed_radii`.
+            typical: as for :meth:`claimed_radii`.
         """
         n = len(self._candidates)
         if n == 0:
@@ -812,7 +819,7 @@ class CandidateCollection:
         xy = self._projected_xy()
         distances = np.hypot(*(xy[:, None, :] - xy[None, :, :]).transpose(2, 0, 1))
         radii = np.array(
-            [np.nan if r is None else r for r in self.claimed_radii(fallback)]
+            [np.nan if r is None else r for r in self.claimed_radii(typical)]
         )
         sums = radii[:, None] + radii[None, :]
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -824,7 +831,7 @@ class CandidateCollection:
         return np.asarray(ratios, dtype=np.float64)
 
     def contradiction(
-        self, fallback: Mapping[Precision, float] | None = TYPICAL_RADII
+        self, typical: Mapping[Precision, float] | None = TYPICAL_RADII
     ) -> float | None:
         """The share of pairs of candidates that contradict each other: whose
         :meth:`displacement_ratios` exceed 1, so that they are further apart
@@ -839,9 +846,9 @@ class CandidateCollection:
             result.first_choices().contradiction()
 
         Args:
-            fallback: as for :meth:`claimed_radii`.
+            typical: as for :meth:`claimed_radii`.
         """
-        ratios = self.displacement_ratios(fallback)
+        ratios = self.displacement_ratios(typical)
         pairs = ratios[np.triu_indices(len(ratios), k=1)]
         pairs = pairs[~np.isnan(pairs)]
         if len(pairs) == 0:

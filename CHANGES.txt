@@ -10,7 +10,7 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     country.
   - Unitless measures of disagreement. contradiction(): the share of pairs
     of answers further apart than their providers' claimed radii (from
-    bounding boxes, else TYPICAL_RADII by precision) allow;
+    bounding boxes, at least TYPICAL_RADII by precision) allow;
     claimed_radii() and displacement_ratios() behind it.
     cluster_entropy(): normalised entropy of the clusters at the natural
     cut, 0 all together to 1 all apart.
