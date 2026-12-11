@@ -1,4 +1,9 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - Bounding boxes. Candidate.bbox is the box the provider sent with the
+    answer, (west, south, east, north), read from Nominatim, Photon,
+    ArcGIS, Google, Pelias, Geocode.earth, OpenCage, HERE and Mapbox;
+    bboxes, bbox_union, bbox_intersection and bbox_coverage(k) (where at
+    least k boxes overlap) on collections; register_bbox().
   - ellipse(p) and ellipse_axes(p) on collections: the covariance
     (standard deviational) ellipse of the answers, and its semi-axes in
     metres and bearing as an Ellipse, to show which way they disagree.

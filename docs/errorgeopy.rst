@@ -53,6 +53,14 @@ errorgeopy.confidence
     :undoc-members:
     :show-inheritance:
 
+errorgeopy.bbox
+---------------
+
+.. automodule:: errorgeopy.bbox
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 errorgeopy.precision
 --------------------
 

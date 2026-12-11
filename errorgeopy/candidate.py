@@ -27,12 +27,13 @@ import shapely
 from geopy.location import Location as GeopyLocation
 from geopy.point import Point as GeopyPoint
 from numpy.typing import NDArray
-from shapely.geometry import MultiPoint, Point, Polygon, shape
+from shapely.geometry import MultiPoint, Point, Polygon, box, shape
 from shapely.geometry.base import BaseGeometry
 
 from errorgeopy import _clustering, _geometry, _utils
 from errorgeopy._geometry import Ellipse
 from errorgeopy._utils import CoordinateTransform
+from errorgeopy.bbox import BBox, as_bbox, bbox_of
 from errorgeopy.components import (
     COMPONENTS,
     Components,
@@ -75,6 +76,11 @@ class Candidate:
             to 1, or None for providers that report no such score (see
             :mod:`errorgeopy.confidence`). Distinct from ``precision``:
             a provider can be certain of the suburb and unsure of the house.
+        bbox: the bounding box the provider sent with the answer, as
+            ``(west, south, east, north)`` in WGS84 degrees, or None for
+            providers and answers without one (see :mod:`errorgeopy.bbox`
+            for what each provider's box means). Filled in like
+            ``precision``.
     """
 
     location: GeopyLocation
@@ -83,6 +89,7 @@ class Candidate:
     precision: Precision = Precision.UNKNOWN
     components: Components = field(default_factory=empty_components)
     confidence: float | None = None
+    bbox: BBox | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.location, GeopyLocation):
@@ -104,6 +111,14 @@ class Candidate:
             or not 0 <= self.confidence <= 1
         ):
             raise TypeError("Candidate.confidence must be between 0 and 1, or None")
+        if self.bbox is not None:
+            valid = as_bbox(self.bbox)
+            if valid is None or any(isinstance(v, (str, bool)) for v in self.bbox):
+                raise TypeError(
+                    "Candidate.bbox must be (west, south, east, north) degrees "
+                    "with west < east and south < north, or None"
+                )
+            object.__setattr__(self, "bbox", valid)
         unknown = set(self.components) - set(COMPONENTS)
         if unknown:
             raise TypeError(f"unknown address components: {sorted(unknown)}")
@@ -118,8 +133,8 @@ class Candidate:
         rank: int = 0,
         service: str | None = None,
     ) -> Candidate:
-        """A candidate whose precision, address components and match
-        confidence are read from the location's raw response by the
+        """A candidate whose precision, address components, match
+        confidence and bounding box are read from the location's raw response by the
         mappings registered for ``service``, the name of the geopy geocoder
         class that produced it (defaults to ``provider``).
         """
@@ -131,6 +146,7 @@ class Candidate:
             precision_of(key, location.raw),
             components_of(key, location.raw),
             confidence_of(key, location.raw),
+            bbox_of(key, location.raw),
         )
 
     def __str__(self) -> str:
@@ -146,6 +162,7 @@ class Candidate:
                 self.rank,
                 self.precision,
                 self.confidence,
+                self.bbox,
             )
         )
 
@@ -364,6 +381,12 @@ class CandidateCollection:
         """The match confidence of each candidate, 0 to 1, or None where
         the provider reports none."""
         return [c.confidence for c in self._candidates]
+
+    @property
+    def bboxes(self) -> list[BBox | None]:
+        """The bounding box of each candidate as ``(west, south, east,
+        north)``, or None where the provider sent none."""
+        return [c.bbox for c in self._candidates]
 
     def confident(self: C, threshold: float = 0.5) -> C:
         """The candidates whose provider reports a match confidence of at
@@ -698,6 +721,62 @@ class CandidateCollection:
         ]
         circle: Polygon = centre.buffer(radius, quad_segs=32)
         return self._to_wgs84(circle)
+
+    def bbox_coverage(self, at_least: int = 1) -> BaseGeometry | None:
+        """The area covered by at least ``at_least`` of the candidates'
+        :attr:`~Candidate.bbox` boxes, in WGS84: where that many providers
+        place the answer, each by its own reckoning of its extent. With
+        ``at_least=1`` it is :attr:`bbox_union`, and with as many as there
+        are boxes, :attr:`bbox_intersection`. Candidates without a box take
+        no part, so ``at_least`` counts boxes, not candidates. An empty
+        polygon if no point is covered that many times, and None if no
+        candidate has a box.
+
+        Boxes are combined in longitude and latitude, in which they are
+        rectangles; see :mod:`errorgeopy.bbox` for which providers' boxes
+        are the place's own extent and which a map view about it.
+
+        Args:
+            at_least: how many boxes must cover a point, at least 1.
+        """
+        if isinstance(at_least, bool) or not isinstance(at_least, int) or at_least < 1:
+            raise ValueError("at_least must be a positive integer")
+        boxes = [box(*b) for b in self.bboxes if b is not None]
+        if not boxes:
+            return None
+        if at_least == 1:
+            return shapely.union_all(boxes)
+        if at_least > len(boxes):
+            return Polygon()
+        faces = shapely.get_parts(
+            shapely.polygonize(
+                shapely.get_parts(shapely.union_all([b.boundary for b in boxes]))
+            )
+        )
+        kept = [
+            face
+            for face in faces
+            if sum(b.contains(face.representative_point()) for b in boxes) >= at_least
+        ]
+        return shapely.union_all(kept) if kept else Polygon()
+
+    @property
+    def bbox_union(self) -> BaseGeometry | None:
+        """Everywhere any provider's box takes in, in WGS84: the extent of
+        all the providers' answers, each counted with its own vagueness.
+        None if no candidate has a box. See :meth:`bbox_coverage`.
+        """
+        return self.bbox_coverage(1)
+
+    @property
+    def bbox_intersection(self) -> BaseGeometry | None:
+        """The area every candidate's box takes in, in WGS84: where all the
+        providers that sent a box agree the answer could be. An empty
+        polygon if two boxes do not overlap, and None if no candidate has a
+        box. See :meth:`bbox_coverage`.
+        """
+        count = sum(b is not None for b in self.bboxes)
+        return None if count == 0 else self.bbox_coverage(count)
 
     # ------------------------------------------------------------------ #
     # Clustering

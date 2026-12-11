@@ -81,6 +81,7 @@ for candidate in result:  # one Candidate per answer per provider
     candidate.rank  # 0 for a provider's first choice
     candidate.precision  # Precision.POINT, STREET, LOCALITY, ...
     candidate.confidence  # the provider's match score, 0 to 1, or None if it reports none
+    candidate.bbox  # the provider's own box, (west, south, east, north), or None
     candidate.components  # {"house_number": ..., "street": ..., "locality": ..., "city": ..., "region": ..., "postcode": ..., "country": ...}
 
 result.providers  # the providers that answered at all
@@ -275,6 +276,34 @@ candidates at or above a score. ArcGIS (`score`), Pelias and Geocode.earth
 `importance` is prominence rather than confidence and is deliberately not,
 and Google reports only a partial-match flag. `register_confidence(name,
 func)` adds your own.
+
+### Bounding boxes
+
+Most providers send a box with each answer: a few metres across for a
+rooftop, the size of the city for a match on the city. `candidate.bbox` is
+that box as `(west, south, east, north)`, so each provider's own sense of
+how vague its answer is can be combined with everyone else's:
+
+```python
+result = pool.geocode("Petone")
+
+result.bboxes  # [(174.86, -41.239, 174.901, -41.218), ..., None]: None where no box was sent
+result.bbox_union  # everywhere any provider's box reaches (a shapely geometry, WGS84)
+result.bbox_intersection  # where every box overlaps: empty if any two disagree outright
+result.bbox_coverage(3)  # where at least 3 boxes overlap
+
+# One box per provider, when some were asked for several results:
+result.first_choices().bbox_coverage(3)
+```
+
+The boxes mean different things: Nominatim, Photon, Pelias, Geocode.earth,
+OpenCage, Mapbox (for areas only) and Google's `bounds` give the extent of
+the matched place, while ArcGIS's `extent`, HERE's `mapView` and Google's
+`viewport` are map views suggested for showing it, padded around an
+address. Geocodio sends none, and Photon and ArcGIS none for reverse
+results. Candidates without a box take no part, so `bbox_coverage(k)`
+counts boxes, not answers. `register_bbox(name, func)` adds your own
+mapping.
 
 ### Agreement
 

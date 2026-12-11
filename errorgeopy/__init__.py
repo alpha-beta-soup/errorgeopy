@@ -9,6 +9,7 @@
 __version__ = "2.0.0"
 
 from errorgeopy._geometry import Ellipse  # noqa: E402
+from errorgeopy.bbox import BBox, bbox_of, register_bbox  # noqa: E402
 from errorgeopy.cache import Cache  # noqa: E402
 from errorgeopy.candidate import Candidate, CandidateCollection  # noqa: E402
 from errorgeopy.components import (  # noqa: E402
@@ -40,6 +41,8 @@ from errorgeopy.reverse import ReverseGeocode  # noqa: E402
 
 __all__ = [
     "__version__",
+    "BBox",
+    "bbox_of",
     "Cache",
     "Candidate",
     "components_of",
@@ -60,6 +63,7 @@ __all__ = [
     "default_geocoders",
     "expand_env",
     "precision_of",
+    "register_bbox",
     "register_components",
     "register_confidence",
     "register_precision",
