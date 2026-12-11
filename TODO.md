@@ -5,10 +5,17 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
+- [ ] **Draw the newer shapes.** Covariance ellipse, medoid circle and
+      provider boxes in `explore()` and on the demo map; computed, never
+      drawn.
+- [ ] **Geocode.earth's UK region.** Who's On First puts London as the
+      `region` and England as the `macroregion`; read the macroregion as the
+      region for GB, so it agrees with every other provider (`GB-ENG`).
 - [ ] **libpostal fallback for components.** `Candidate.components` comes
       from providers' structured responses; parse the address string with
       libpostal (pypostal) for providers that return only a string, behind an
-      optional extra.
+      optional extra. Every built-in provider now has a structured mapping,
+      so this helps only providers added with `register_components`.
 - [ ] **Async pool.** `AsyncGeocoderPool` using geopy's asyncio adapters.
 
 ## Housekeeping
@@ -20,6 +27,11 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Done
 
+- [x] `first_choices(precision)`; first choices compose after filters;
+      `at_most()`; CLI `--precision` and `--at-most`.
+- [x] Claimed radius is at least `TYPICAL_RADII` for the precision, so an
+      OpenStreetMap street segment's small box does not overstate
+      contradiction.
 - [x] Country and region codes: `country_code` and `region_code`
       components, agreement by code, pycountry behind the `countries` extra
       (`errorgeopy.iso`).
