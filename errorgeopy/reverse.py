@@ -94,37 +94,56 @@ class ReverseGeocode(CandidateCollection):
     # Consensus
     # ------------------------------------------------------------------ #
 
-    def _similarity_matrix(self) -> list[list[float]]:
-        """Pairwise ``token_set_ratio`` between the addresses, 0 to 1."""
-        if "similarity" not in self._cache:
+    def _similarity_matrix(
+        self, scorer: Scorer = fuzz.token_sort_ratio
+    ) -> list[list[float]]:
+        """Pairwise similarity of the addresses by ``scorer``, 0 to 1, after
+        lower-casing and replacing punctuation."""
+        by_scorer: dict[Scorer, list[list[float]]] = self._cache.setdefault(
+            "similarity", {}
+        )
+        if scorer not in by_scorer:
             processed = [default_process(a) for a in self.addresses]
-            self._cache["similarity"] = [
-                [
-                    1.0 if i == j else fuzz.token_set_ratio(a, b) / 100
-                    for j, b in enumerate(processed)
-                ]
+            by_scorer[scorer] = [
+                [1.0 if i == j else scorer(a, b) / 100 for j, b in enumerate(processed)]
                 for i, a in enumerate(processed)
             ]
-        matrix: list[list[float]] = self._cache["similarity"]
-        return matrix
+        return by_scorer[scorer]
 
     @property
     def consensus(self) -> Candidate | None:
         """The candidate whose address is most similar to all the others
-        (by ``rapidfuzz.fuzz.token_set_ratio``; the first such on ties): a
-        representative answer, as :attr:`medoid` is for position. None if
-        there are no candidates.
+        (the first such, on ties): a representative wording, as
+        :attr:`medoid` is a representative position. None if there are no
+        candidates. Similarity is ``rapidfuzz.fuzz.token_sort_ratio``, which
+        counts words missing from either address, so neither the longest
+        address (a point of interest, neighbourhood and district ahead of
+        the street) nor the shortest (``"2A Tory Street"``) wins by
+        containing, or being contained in, the rest; see
+        :meth:`consensus_by` for another scorer.
+
+        It is the most typical wording, not necessarily the right address:
+        filter first, so that each provider votes once and areas and points
+        of interest do not vote at all::
+
+            result.first_choices().at_least(Precision.STREET).consensus
         """
+        return self.consensus_by()
+
+    def consensus_by(self, scorer: Scorer = fuzz.token_sort_ratio) -> Candidate | None:
+        """:attr:`consensus` by another rapidfuzz scorer, for example
+        ``fuzz.token_set_ratio``, under which an address containing all the
+        others' words is as similar to them as they are to each other."""
         if not self._candidates:
             return None
-        totals = [sum(row) for row in self._similarity_matrix()]
+        totals = [sum(row) for row in self._similarity_matrix(scorer)]
         return self._candidates[totals.index(max(totals))]
 
     @property
     def similarities(self) -> list[float]:
-        """How similar each candidate's address is to the :attr:`consensus`,
-        between 0 and 1, in candidate order (so the consensus's own entry is
-        1). Empty if there are no candidates.
+        """How similar each candidate's address is to the :attr:`consensus`
+        (by ``token_sort_ratio``), between 0 and 1, in candidate order (so
+        the consensus's own entry is 1). Empty if there are no candidates.
         """
         if not self._candidates:
             return []
@@ -132,16 +151,17 @@ class ReverseGeocode(CandidateCollection):
         totals = [sum(row) for row in matrix]
         return list(matrix[totals.index(max(totals))])
 
-    def similarity(self) -> float | None:
-        """How alike the addresses are overall: the mean pairwise
-        ``token_set_ratio`` between them, from 0 (nothing in common) to 1
-        (all the same words). Needs at least two candidates, or else None.
-        Compare :meth:`agreement`, which measures position.
+    def similarity(self, scorer: Scorer = fuzz.token_sort_ratio) -> float | None:
+        """How alike the addresses are overall: the mean pairwise similarity
+        between them (by ``scorer``, ``token_sort_ratio`` by default), from 0
+        (nothing in common) to 1 (the same words). Needs at least two
+        candidates, or else None. Compare :meth:`agreement`, which measures
+        position.
         """
         n = len(self._candidates)
         if n < 2:
             return None
-        matrix = self._similarity_matrix()
+        matrix = self._similarity_matrix(scorer)
         pairs = [matrix[i][j] for i in range(n) for j in range(i + 1, n)]
         return sum(pairs) / len(pairs)
 

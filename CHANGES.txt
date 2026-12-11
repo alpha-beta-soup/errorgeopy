@@ -134,7 +134,8 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     relabelled from 0; GeocodeClusters.labels gives the label of every
     candidate. clusters() always returns a GeocodeClusters (empty for no
     candidates); a single candidate goes through the method too, so with
-    min_samples above 1 it is noise.
+    min_samples above 1 it is noise. GeocodeClusters.medoids lists each
+    cluster's medoid.
   - Cluster is a frozen dataclass with __len__, generic in the collection
     type. Cluster.location is now Cluster.members; Cluster.providers
     ("which providers agree") and Cluster.medoid are new, and
@@ -144,8 +145,11 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     natural_distance(), join_distances() and linkage() on collections.
 
   Reverse geocoding
-  - ReverseGeocode gains consensus (the address most like all the
-    others), similarities, similarity() (mean pairwise token_set_ratio),
+  - ReverseGeocode gains consensus (the address worded most like all the
+    others, by token_sort_ratio, so neither the longest nor the shortest
+    address wins by containing or being contained in the rest; another
+    scorer through consensus_by()), similarities, similarity(scorer)
+    (mean pairwise token_sort_ratio by default),
     displacements (metres from the query point to each answer) and
     nearest.
   - dedupe() returns a ReverseGeocode, and extract() returns

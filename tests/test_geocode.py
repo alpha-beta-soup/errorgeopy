@@ -323,3 +323,18 @@ def test_altitude_passes_through():
     loc[0].point.altitude = 1.5
     assert some(loc.multipoint).geoms[0].z == 1.5
     assert some(loc.mbc_radius) > 0
+
+
+def test_cluster_medoids() -> None:
+    from .conftest import make_candidate
+
+    km = 1 / 111.32
+    spots = [0.0, 0.1, 0.2, 10.0, 10.1]
+    g = Geocode(
+        [make_candidate(f"{x}", 0, x * km, f"P{i}") for i, x in enumerate(spots)]
+    )
+    clusters = g.clusters(epsilon=1000)
+    assert [c.address for c in clusters.medoids] == ["0.1", "10.0"]
+    assert clusters.medoids == [c.medoid for c in clusters]
+    assert len(clusters.cluster_centres.geoms) == 2
+    assert Geocode([]).clusters().medoids == []

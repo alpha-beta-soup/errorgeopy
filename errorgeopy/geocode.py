@@ -232,10 +232,14 @@ class GeocodeClusters(Generic[C]):
         return GeometryCollection([c.members.multipoint for c in self.clusters])
 
     @property
+    def medoids(self) -> list[Candidate]:
+        """The medoid of each cluster, largest cluster first: one
+        representative answer per group of agreeing answers."""
+        return [c.medoid for c in self.clusters]
+
+    @property
     def cluster_centres(self) -> MultiPoint:
-        """``MultiPoint`` of the medoid of each cluster (the member nearest
-        its centre).
-        """
+        """``MultiPoint`` of the :attr:`medoids`."""
         return MultiPoint([c.medoid.geometry for c in self.clusters])
 
     def features(self) -> list[dict[str, Any]]:

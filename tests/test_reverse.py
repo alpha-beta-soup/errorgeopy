@@ -3,7 +3,7 @@ from rapidfuzz import fuzz
 
 from errorgeopy import Candidate, ReverseGeocode
 
-from .conftest import make_candidate
+from .conftest import make_candidate, some
 
 
 def test_construction(petone):
@@ -216,9 +216,57 @@ def test_consensus_and_similarities(petone):
     assert len(sims) == len(petone)
     assert sims[petone.index(consensus)] == 1.0
     assert all(0 <= s <= 1 for s in sims)
-    assert sims[3] == min(sims), "Jackson Street is least like the consensus"
+    # Similarity is of wording: Jackson Street, written as the consensus is,
+    # is more like it than ArcGIS's "10 Aurora St, ..." without the country,
+    # but less like it than Photon's Aurora Street.
+    assert sims[1] < sims[3] < sims[2] < 1
     overall = addr.similarity()
     assert overall is not None and 0.5 < overall < 1
+
+
+# What providers sent, reverse geocoding these points, Dec 2026 (first choices).
+TYPICAL = {
+    "Petone": [
+        "2A, Tory Street, Petone, Lower Hutt, Lower Hutt City, Wellington, 5012, "
+        "New Zealand / Aotearoa",
+        "2A Tory Street, Lower Hutt, Wellington 5012, NZL",
+        "2a, Tory Street, 5012, Tory Street, Lower Hutt, Wellington, "
+        "New Zealand / Aotearoa",
+        "2A Tory Street",
+        "2A Tory Street, Petone, Lower Hutt 5012, New Zealand",
+        "2A Tory St, Petone, Lower Hutt 5012, New Zealand",
+        "2a Tory Street, Petone, Lower Hutt 5012, New Zealand",
+        "2A Tory St, Lower Hutt 5012",
+    ],
+    "Taitā": [
+        "7, Peterkin Street, Wingate, Taitā, Lower Hutt, Lower Hutt City, "
+        "Wellington, 5011, New Zealand / Aotearoa",
+        "7A Peterkin Street, Lower Hutt, Wellington 5019, NZL",
+        "7a, Peterkin Street, 5011, Peterkin Street, Lower Hutt, Wellington, "
+        "New Zealand / Aotearoa",
+        "7A Peterkin Street",
+        "7 Peterkin Street, Taitā, Lower Hutt 5011, New Zealand",
+        "Hart It",
+        "7a Peterkin Street, Taitā, Lower Hutt 5019, New Zealand",
+        "7A Peterkin St, Lower Hutt 5019",
+    ],
+}
+
+
+@pytest.mark.parametrize("place", list(TYPICAL))
+def test_consensus_is_neither_the_longest_nor_the_shortest(place: str) -> None:
+    addresses = TYPICAL[place]
+    addr = ReverseGeocode(
+        [make_candidate(a, 0, 0, str(i)) for i, a in enumerate(addresses)]
+    )
+    consensus = some(addr.consensus).address
+    assert consensus not in (max(addresses, key=len), min(addresses, key=len))
+    assert consensus.endswith("Lower Hutt 5012, New Zealand") or consensus.endswith(
+        "Lower Hutt 5019, New Zealand"
+    )
+    # token_set_ratio rewards containing, or being contained in, the rest
+    by_set = some(addr.consensus_by(fuzz.token_set_ratio)).address
+    assert by_set in (addresses[0], addresses[3])
 
 
 def test_consensus_edge_cases(petone):

@@ -72,7 +72,7 @@ result = pool.reverse((-41.2296258, 174.8828724))  # 2A Tory Street, Petone
 result.addresses  # every provider's answer
 result.dedupe(threshold=95)  # fuzzily de-duplicated
 result.extract("Tory Street, Petone")  # best (Candidate, score) pairs, 0 to 100
-result.consensus  # the Candidate whose address is most like all the others
+result.consensus  # the Candidate whose wording is most like all the others
 result.similarities  # how alike each answer is to the consensus, 0 to 1
 result.similarity()  # mean pairwise similarity of the addresses, 0 to 1
 result.agreed_components  # the parts of the address every answer agrees on
@@ -88,6 +88,14 @@ result.nearest  # the Candidate that moved least
 ```
 
 `extract()` sorts the answers by how closely each matches an address you expected, which helps check a stored address against its coordinates. It scores with rapidfuzz's `token_set_ratio` after lower-casing and replacing punctuation (pass `processor=None` to compare the strings as sent, or a function of your own). Nothing else is normalised: "St" and "Street", or "Taitā" and "Taita", are different words, because how providers write an address is part of what is being measured. The scores rank answers against one expectation; they are not a pass mark. Words you expected that an answer leaves out count for little, so for the point at 2A Tory Street, Petone, "Cuba Street, Wellington" scores 87 against ArcGIS's "2A Tory Street, Lower Hutt, Wellington 5012, NZL", higher than "2A Tory Street, Petone" does (80).
+
+To pick one address to report, as the medoid picks one position, take the consensus among each provider's first choice, leaving out areas and points of interest:
+
+```python
+result.first_choices().at_least(Precision.STREET).consensus
+```
+
+`consensus` compares addresses with `token_sort_ratio`, which counts words missing from either side, so the answer that wins is the most typical wording: at 2A Tory Street, Petone, OpenCage's "2A Tory Street, Petone, Lower Hutt 5012, New Zealand", not Nominatim's "2A, Tory Street, Petone, Lower Hutt, Lower Hutt City, Wellington, 5012, New Zealand / Aotearoa" nor Geocode.earth's "2A Tory Street". (Under `token_set_ratio`, as in `extract()`, an address containing all the others' words, or contained in all of them, is as alike as can be, so those extremes win; `consensus_by(scorer)` takes another scorer.) The most typical wording is not proof of the right address: check `nearest` and `displacements`, which say how far each provider moved from the point to find something to name.
 
 The sections below take each part in turn. Their numbers come from real queries, some against a pool of keyed providers larger than the default, so yours will differ.
 
@@ -274,6 +282,7 @@ for cluster in result.clusters():  # DBSCAN, 1 km neighbourhood, largest first
     cluster.medoid  # a representative answer for the cluster
     cluster.members.multipoint  # each cluster is itself a Geocode
 
+result.clusters().medoids  # one representative answer per cluster, largest first
 result.clusters(epsilon=500)  # DBSCAN, 500 m
 result.clusters("dbscan", min_samples=2).noise  # lone answers
 result.clusters("hierarchical", distance=2000)  # complete linkage, 2 km
