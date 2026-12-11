@@ -31,7 +31,11 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     mbc_radius, convex_hull, concave_hull(), agreement(), clusters() and
     everything below) lives on CandidateCollection, so ReverseGeocode has
     it too, over the points of the matched features. medoid replaces
-    most_central_location and returns the Candidate rather than a point.
+    most_central_location and returns the Candidate rather than a point;
+    it is a true medoid (least total distance to the others), so a stray
+    answer between two groups no longer anchors agreement(),
+    medoid_distances and the medoid circle. central is the candidate
+    nearest the centroid, as most_central_location was.
   - Hulls, bounding circles, centroids and clusters are computed in a
     local azimuthal equidistant projection in metres instead of raw
     degrees, and returned in WGS84. New: mbc_radius (metres). The

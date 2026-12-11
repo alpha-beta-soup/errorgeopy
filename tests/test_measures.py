@@ -205,3 +205,26 @@ def test_mean_longitude(longitudes: list[float], expected: float) -> None:
     from errorgeopy import _utils
 
     assert abs(_utils.mean_longitude(longitudes)) == pytest.approx(abs(expected))
+
+
+def test_medoid_is_the_least_total_distance_and_central_the_nearest_centroid() -> None:
+    from .conftest import make_candidate
+
+    # Along the equator, in km: five answers at 0, one at 4, three at 10.
+    # The centroid is at 3.8 km, nearest the stray answer at 4; the answers
+    # at 0 have the least total distance to the rest (34 km against 38).
+    km = 1 / 111.32
+    spots = [0.0] * 5 + [4.0] + [10.0] * 3
+    g = Geocode(
+        [make_candidate(f"{x} km", 0, x * km, f"P{i}") for i, x in enumerate(spots)]
+    )
+    assert some(g.medoid).provider == "P0"
+    assert some(g.central).provider == "P5"
+    assert g.medoid_distances[0] == 0 and g.medoid_distances[5] == pytest.approx(
+        4000, rel=0.01
+    )
+    assert g.agreement(1000) == pytest.approx(5 / 9)
+
+
+def test_medoid_and_central_empty() -> None:
+    assert Geocode([]).medoid is None and Geocode([]).central is None

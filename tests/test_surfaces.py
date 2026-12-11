@@ -112,10 +112,12 @@ def test_share_radius() -> None:
 def test_medoid_radius_ignores_an_outlier() -> None:
     g = at([(0, 0), (40, 0), (0, 60), (-30, -30), (20000, 0)])
     assert some(g.mbc_radius) > 9000
-    # The outlier drags the centroid east, so the medoid is (40, 0); four of
-    # the five answers lie within hypot(70, 30) of it.
+    # The outlier drags the centroid east, but not the medoid, which stays at
+    # (0, 0); four of the five answers lie within 60 m of it. (The answer
+    # nearest the centroid, (40, 0), would need hypot(70, 30).)
     radius = some(g.medoid_radius())
-    assert radius == pytest.approx(math.hypot(70, 30), rel=0.01)
+    assert radius == pytest.approx(60, rel=0.01)
+    assert some(g.central) is not some(g.medoid)
     assert some(g.medoid_radius(1.0)) == pytest.approx(20000, rel=0.01)
     assert radius == sorted(g.medoid_distances)[3]
 

@@ -52,7 +52,8 @@ result.mbc  # ... and the circle itself, as a polygon
 result.convex_hull  # polygon of disagreement
 result.concave_hull(0.3)  # tighter polygon of disagreement
 result.centroid  # geometric centre of all answers
-result.medoid  # the Candidate nearest that centre
+result.medoid  # the Candidate with the least total distance to the others
+result.central  # the Candidate nearest the centroid: a stray between groups can be it
 result.agreement(500)  # share of answers within 500 m of the medoid
 result.contradiction()  # share of pairs further apart than their providers allow
 
@@ -134,8 +135,8 @@ To compare like with like, `first_choices(precision)` takes each provider's best
 
 ```python
 result = pool.geocode("Petone")
-result.first_choices().agreement(1000)  # 0.62; Photon's is the station
-result.first_choices(Precision.LOCALITY).agreement(1000)  # 0.75; its suburb
+result.first_choices().agreement(500)  # 0.50; Photon's is the station
+result.first_choices(Precision.LOCALITY).agreement(500)  # 0.62; its suburb
 ```
 
 The same holds for reverse geocoding: `dedupe()`, `by_provider()`, `first_choices()`, `at_least()`, `at_most()`, `exactly()` and `confident()` all return a `ReverseGeocode`, so `result.dedupe().extract(...)` and `result.at_least(Precision.POINT).addresses` both work.

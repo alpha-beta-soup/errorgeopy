@@ -624,16 +624,38 @@ class CandidateCollection:
 
     @property
     def medoid(self) -> Candidate | None:
-        """The candidate nearest to the geometric centre of all of the
-        candidates (the first such, on ties), or None if there are no
-        candidates. Unlike :attr:`centroid` this is an actual answer from an
-        actual provider.
+        """The candidate with the least total distance to all of the others
+        (the first such, on ties), or None if there are no candidates. Unlike
+        :attr:`centroid` this is an actual answer from an actual provider,
+        and unlike the answer nearest the centroid it sits among the answers
+        rather than between groups of them: one stray answer midway between
+        two groups is nearest their centroid, but far from most answers.
         """
+        if not self._candidates:
+            return None
+        return self._candidates[self._medoid_index()]
+
+    @property
+    def central(self) -> Candidate | None:
+        """The candidate nearest the :attr:`centroid` (the first such, on
+        ties), or None if there are no candidates. Often the
+        :attr:`medoid`; when the answers form groups it can be a stray answer
+        between them, and that difference is itself a sign of a split."""
         if not self._candidates:
             return None
         projected = self._projected_points()
         index = _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
         return self._candidates[index]
+
+    def _medoid_index(self) -> int:
+        """The index of the :attr:`medoid`; the collection must not be
+        empty."""
+        if "medoid" not in self._cache:
+            xy = self._projected_xy()
+            totals = np.sqrt(((xy[:, None, :] - xy[None, :, :]) ** 2).sum(-1)).sum(1)
+            self._cache["medoid"] = int(np.argmin(totals))
+        index: int = self._cache["medoid"]
+        return index
 
     @property
     def medoid_distances(self) -> list[float]:
@@ -644,15 +666,13 @@ class CandidateCollection:
         if not self._candidates:
             return []
         projected = self._projected_points()
-        centre = projected[
-            _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
-        ]
+        centre = projected[self._medoid_index()]
         return [float(centre.distance(p)) for p in projected]
 
     def agreement(self, distance: float = 1000.0) -> float | None:
         """How much the candidates agree, as the share of them that lie
         within ``distance`` metres of the :attr:`medoid`: 1 when every answer
-        is within that distance of the most central one, down to ``1 / n``
+        is within that distance of the medoid, down to ``1 / n``
         when none of the others is. A dimensionless companion to
         :attr:`mbc_radius`. Needs at least two candidates, or else None.
 
@@ -801,9 +821,7 @@ class CandidateCollection:
         if radius == 0:
             return Polygon()
         projected = self._projected_points()
-        centre = projected[
-            _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
-        ]
+        centre = projected[self._medoid_index()]
         circle: Polygon = centre.buffer(radius, quad_segs=32)
         return self._to_wgs84(circle)
 

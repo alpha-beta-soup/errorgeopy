@@ -109,7 +109,8 @@ class Cluster(Generic[C]):
 
     @property
     def medoid(self) -> Candidate:
-        """The member nearest the centroid: a representative answer for the
+        """The member with the least total distance to the others (see
+        :attr:`CandidateCollection.medoid`): a representative answer for the
         cluster."""
         medoid = self.members.medoid
         assert medoid is not None
