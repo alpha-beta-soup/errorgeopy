@@ -194,6 +194,15 @@ def test_geocode_payload_carries_counts(demo: Any, demo_module: ModuleType) -> N
     assert payload["providers"] == ["A", "B"]
     assert len(payload["candidates"]["features"]) == 2 + 5
     assert payload["returned"] == {"A": 10, "B": 5}
+    # the complete-linkage tree over the same candidates, for the dendrogram
+    tree = payload["linkage"]
+    assert len(tree) == len(payload["candidates"]["features"]) - 1
+    assert [row[2] for row in tree] == sorted(row[2] for row in tree)
+    assert [round(row[2]) for row in tree] == payload["merge_distances"]
+    one = demo_module.geocode_payload(
+        demo, "q", 1000, 1000, False, None, providers=["A"], counts={"A": 1}
+    )
+    assert one["linkage"] == []
 
 
 def test_counts_parameter(demo_module: ModuleType) -> None:

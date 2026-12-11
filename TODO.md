@@ -44,7 +44,8 @@ Working list, roughly in priority order. Tick things off as they land; keep
 - [x] Export helpers: `to_geodataframe()` (geopandas extra) and `explore()`
       (folium map, map extra); `to_geojson()` already existed.
 - [x] Hierarchical tree as numbers: `merge_distances()`, `natural_distance()`,
-      `join_distances()`, `linkage()`; no dendrogram drawing by choice.
+      `join_distances()`, `linkage()`; the library draws no dendrogram by
+      choice, but the demo draws one from `linkage()`.
 - [x] Match confidence: `Candidate.confidence`, `confident()`, per-service
       mappings for the providers that report a score.
 - [x] Per-provider cache policies (full, point, off) from providers' terms.

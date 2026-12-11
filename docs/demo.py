@@ -261,6 +261,14 @@ def geocode_payload(
         "agreement": result.agreement(distance),
         "clusters": len(clusters),
         "merge_distances": [round(h) for h in result.merge_distances()],
+        "linkage": (
+            [
+                [int(a), int(b), round(float(h), 1), int(n)]
+                for a, b, h, n in result.linkage()
+            ]
+            if len(result) >= 2
+            else []
+        ),
         "natural_distance": result.natural_distance(),
         "join_distances": [
             [a, b, round(metres)] for (a, b), metres in result.join_distances().items()

@@ -66,6 +66,12 @@
   .provider-row .returned { color: var(--muted); font-size: 11px; min-width: 58px; }
   .provider-actions { display: flex; gap: 10px; margin-top: 4px; font-size: 12px; }
   .provider-actions button { background: none; color: var(--accent); padding: 0; }
+  #tree svg { display: block; width: 100%; height: auto; cursor: crosshair; }
+  #tree .branch { fill: none; stroke: #6b7280; stroke-width: 1.2; }
+  #tree .axis text { font-size: 10px; fill: #6b7280; }
+  #tree .axis line { stroke: #e5e7eb; }
+  #tree .cut { stroke: #2563eb; stroke-width: 1.2; stroke-dasharray: 4 3; }
+  #tree .cut-label { font-size: 10px; fill: #1d4ed8; }
 </style>
 </head>
 <body>
@@ -128,6 +134,7 @@
     <p class="hint" id="confidence-legend" hidden>Match confidence: <span class="ramp"></span> low to high · <span class="dot-inline" style="background:#9ca3af"></span> none reported</p>
     <div id="components"></div>
     <div id="scales"></div>
+    <div id="tree"></div>
     <h2 id="candidates-title" hidden>Candidates</h2>
     <ol id="candidates"></ol>
     <p class="hint">Repeat queries are answered from the cache.</p>
@@ -288,6 +295,59 @@ function scalesRows(d) {
     + (joins.length ? `<p class="hint">Providers first agree at: ${joins.join(" ")}</p>` : "");
 }
 
+// The complete-linkage tree of the candidates, drawn from the scipy linkage
+// matrix: leaves are candidates (in their map colours), the height of each
+// join is the distance within which the group agrees, on a log scale.
+// Clicking sets the hierarchical cut at that height.
+function drawTree(d) {
+  const box = $("tree"), Z = d.linkage, features = d.candidates.features, n = features.length;
+  if (!Z || !Z.length) { box.innerHTML = ""; return; }
+  const W = 360, H = 170, left = 46, right = 8, top = 10, bottom = 16;
+  const order = [];
+  (function walk(id) { if (id < n) order.push(id); else { walk(Z[id - n][0]); walk(Z[id - n][1]); } })(n + Z.length - 1);
+  const step = (W - left - right) / n, x = {}, y = {};
+  order.forEach((leaf, i) => { x[leaf] = left + step * (i + 0.5); });
+  const maxH = Math.max(10, ...Z.map(r => r[2]));
+  const scale = h => Math.log10(1 + Math.max(0, h)), top_ = scale(maxH) * 1.05;
+  const yOf = h => H - bottom - (H - top - bottom) * scale(h) / top_;
+  const hOf = py => Math.pow(10, (H - bottom - py) / (H - top - bottom) * top_) - 1;
+  for (let i = 0; i < n; i++) y[i] = yOf(0);
+  let paths = "";
+  Z.forEach(([a, b, h], k) => {
+    const id = n + k, yk = yOf(h);
+    x[id] = (x[a] + x[b]) / 2; y[id] = yk;
+    paths += `<path class="branch" d="M${x[a].toFixed(1)},${y[a].toFixed(1)}V${yk.toFixed(1)}H${x[b].toFixed(1)}V${y[b].toFixed(1)}"><title>joined at ${fmtMetres(h)}</title></path>`;
+  });
+  let axis = "";
+  [0, 10, 100, 1000, 10000, 100000, 1000000].filter(t => t <= maxH * 1.05).forEach(t => {
+    const ty = yOf(t);
+    axis += `<line x1="${left}" x2="${W - right}" y1="${ty}" y2="${ty}"/><text x="${left - 4}" y="${ty + 3}" text-anchor="end">${t === 0 ? "0" : t >= 1000 ? t / 1000 + " km" : t + " m"}</text>`;
+  });
+  const r = Math.max(2, Math.min(5, step / 2 - 0.5));
+  const leaves = order.map(i => {
+    const p = features[i].properties;
+    return `<circle cx="${x[i].toFixed(1)}" cy="${y[i].toFixed(1)}" r="${r}" fill="${colourFor(p)}" stroke="#fff" stroke-width="1"><title>${p.provider} #${p.rank}: ${p.address}</title></circle>`;
+  }).join("");
+  const hierarchical = document.querySelector("input[name=method]:checked").value === "hierarchical";
+  const cut = Number($("epsilon").value);
+  const cutLine = hierarchical ? `<line class="cut" x1="${left}" x2="${W - right}" y1="${yOf(cut)}" y2="${yOf(cut)}"/><text class="cut-label" x="${W - right}" y="${yOf(cut) - 3}" text-anchor="end">cut ${fmtMetres(cut)}</text>` : "";
+  box.innerHTML = `<h2>Tree <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:normal">complete linkage · click to cut</span></h2>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Dendrogram of the candidates">
+      <g class="axis">${axis}</g>${paths}${leaves}${cutLine}
+    </svg>`;
+  box.querySelector("svg").addEventListener("click", e => {
+    const svg = e.currentTarget, pt = svg.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const py = pt.matrixTransform(svg.getScreenCTM().inverse()).y;
+    const metres = Math.min(10000, Math.max(100, Math.round(hOf(py) / 100) * 100));
+    document.querySelector("input[name=method][value=hierarchical]").checked = true;
+    $("epsilon-label").firstChild.textContent = "Cluster cut distance (complete linkage) ";
+    $("epsilon").value = metres;
+    $("epsilon-out").textContent = metres + " m";
+    geocode();
+  });
+}
+
 function fmtMetres(m) { return m == null ? "–" : m >= 10000 ? (m / 1000).toFixed(1) + " km" : m >= 100 ? Math.round(m) + " m" : m.toFixed(1) + " m"; }
 function pct(x) { return x == null ? "–" : Math.round(x * 100) + "%"; }
 function sameFeature(feature, other) { return !!other && feature.properties.provider === other.properties.provider && feature.properties.rank === other.properties.rank; }
@@ -358,6 +418,7 @@ function render() {
   });
   $("components").innerHTML = componentsRow(d.components, d.agreed);
   $("scales").innerHTML = scalesRows(d);
+  drawTree(d);
   $("scales").querySelectorAll(".chip").forEach(chip => chip.addEventListener("click", () => {
     const metres = Math.min(10000, Math.ceil((Number(chip.dataset.metres) + 1) / 100) * 100);
     $("epsilon").value = metres;
