@@ -152,6 +152,60 @@ result.nearest  # the Candidate that moved least
 )  # the geometry of Geocode, over the matched features
 ```
 
+### The clustering tree
+
+Hierarchical clustering cuts a tree, and `linkage()` returns that tree as a
+scipy linkage matrix, with heights in metres. Here it is for the seven High
+Street answers in the figure above:
+
+```python
+result.linkage()
+# leaf a  leaf b  height (m)  size
+# [[4,     5,       130.3,     2],   -> node 7:  Lower Hutt 5010 + Lower Hutt Central
+#  [0,     3,       370.2,     2],   -> node 8:  Taita + Manor Park
+#  [1,     7,      1323.3,     3],   -> node 9:  Boulcott joins node 7
+#  [2,     8,      3010.4,     3],   -> node 10: Avalon joins node 8
+#  [6,     9,      3602.7,     4],   -> node 11: Petone joins node 9
+#  [10,    11,     9493.2,     7]]   -> node 12: everything
+```
+
+Each row merges two groups into a new node. Ids below the number of answers
+(here 7) are single answers, in the collection's order, and id `7 + k` is the
+group made by row `k`. Under complete linkage a merge happens at the distance
+between the groups' furthest members, so the height is the diameter of the new
+group: every answer in it lies within that distance of every other.
+
+The other tree methods read off the same matrix:
+
+```python
+result.merge_distances()  # [130.3, 370.2, 1323.3, 3010.4, 3602.7, 9493.2]: the heights column
+result.natural_distance()  # 6548.0: the middle of the largest gap (3.6 km to 9.5 km)
+result.clusters("hierarchical").labels  # [1, 0, 1, 1, 0, 0, 0]: cut there, two clusters
+result.clusters("hierarchical", distance=2000)  # four clusters: Avalon, Petone alone
+```
+
+![The complete-linkage tree of the seven High Street answers, with joins from 130 m to 9.5 km and the natural cut at about 6.5 km splitting them into two clusters](docs/img/high-street-tree.svg)
+
+errorgeopy draws no plots itself, but scipy draws the dendrogram from the
+matrix, given matplotlib:
+
+```python
+import matplotlib.pyplot as plt
+from scipy.cluster.hierarchy import dendrogram
+
+dendrogram(
+    result.linkage(),
+    labels=[c.address for c in result.candidates],
+    color_threshold=result.natural_distance(),
+    orientation="right",
+)
+plt.xlabel("merge distance (m)")
+plt.show()
+```
+
+The demo (`python docs/demo.py`) draws the tree for each live query too. Click
+it to cut there.
+
 ### Composing views
 
 A result is an ordered collection of candidates, and every way of narrowing
