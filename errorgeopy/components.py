@@ -230,22 +230,37 @@ def googlev3(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     return found
 
 
-_PELIAS_LOCALADMIN_IS_CITY = frozenset({"NZ"})
-"""Countries whose Who's On First hierarchy, as Geocode.earth serves it, puts
-the suburb in ``locality`` and the city (the territorial authority) in
-``localadmin``: Petone is the ``locality`` and Lower Hutt the
-``localadmin``. Elsewhere, as in the United States, ``locality`` is the city
-and the suburb is a ``neighbourhood``."""
-
-
 def pelias(raw: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Pelias and Geocode.earth: GeoJSON feature ``properties``. Where
-    ``localadmin`` is the city (see :data:`_PELIAS_LOCALADMIN_IS_CITY`),
-    ``locality`` is read as the suburb."""
+    """Pelias and Geocode.earth: GeoJSON feature ``properties``.
+
+    Which property holds the suburb and which the city depends on the
+    country's Who's On First hierarchy, as recorded from Geocode.earth:
+
+    - Most countries (the United States, Canada, Britain, Ireland, western
+      Europe, Japan, Brazil, South Africa, India, Mexico): the suburb is a
+      ``neighbourhood`` (or ``borough``) and the city is the ``locality``.
+    - New Zealand: the suburb is the ``locality`` and the city, the
+      territorial authority, is the ``localadmin`` (Petone in Lower Hutt).
+      In a town with no suburbs the two are the same (Blenheim), which is
+      read as the city alone.
+    - Australia: the suburb is the ``locality`` (repeated as
+      ``localadmin``) and the city is the ``macrocounty`` (Newtown in
+      Sydney), or failing that the council area in ``county`` (Wendouree in
+      Ballarat). A country town outside any city takes its council's name
+      (Mudgee in Mid-Western Regional), and Hobart and Canberra suburbs
+      carry no city at all.
+    """
     props = raw.get("properties")
-    if _first(props, "country_code") in _PELIAS_LOCALADMIN_IS_CITY:
-        locality = _first(props, "neighbourhood", "locality")
+    country = _first(props, "country_code")
+    if country == "NZ":
         city = _first(props, "localadmin", "county")
+        suburb = _first(props, "locality")
+        locality = _first(props, "neighbourhood") or (
+            suburb if suburb != city else None
+        )
+    elif country == "AU":
+        locality = _first(props, "neighbourhood", "locality")
+        city = _first(props, "macrocounty", "county")
     else:
         locality = _first(props, "neighbourhood", "borough", "localadmin")
         city = _first(props, "locality", "county")

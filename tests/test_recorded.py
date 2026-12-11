@@ -917,18 +917,150 @@ def test_every_keyed_provider_is_recorded() -> None:
     }
 
 
-def test_geocode_earth_suburb_and_city_outside_new_zealand() -> None:
-    """Outside New Zealand ``localadmin`` (a US township, say) is not the
-    city: ``locality`` is."""
-    raw = {
-        "properties": {
-            "layer": "locality",
+# Geocode.earth's suburb and city across countries: reverse geocodes of a
+# known suburb in each, trimmed to the hierarchy properties.
+PELIAS_PLACES: list[tuple[str, dict[str, str], str | None, str | None]] = [
+    (
+        "NZ suburb",
+        {
+            "country_code": "NZ",
+            "locality": "Petone",
+            "localadmin": "Lower Hutt",
+            "county": "Lower Hutt",
+        },
+        "Petone",
+        "Lower Hutt",
+    ),
+    (
+        "NZ town",
+        {
+            "country_code": "NZ",
+            "locality": "Blenheim",
+            "localadmin": "Blenheim",
+            "county": "Marlborough",
+        },
+        None,
+        "Blenheim",
+    ),
+    (
+        "AU metro suburb",
+        {
+            "country_code": "AU",
+            "locality": "Newtown",
+            "localadmin": "Newtown",
+            "county": "Marrickville",
+            "macrocounty": "Sydney",
+        },
+        "Newtown",
+        "Sydney",
+    ),
+    (
+        "AU regional suburb",
+        {
+            "country_code": "AU",
+            "locality": "Wendouree",
+            "localadmin": "Wendouree",
+            "county": "Ballarat",
+        },
+        "Wendouree",
+        "Ballarat",
+    ),
+    (
+        "AU suburb without a city",
+        {"country_code": "AU", "locality": "Sandy Bay"},
+        "Sandy Bay",
+        None,
+    ),
+    (
+        "US neighbourhood",
+        {
+            "country_code": "US",
+            "neighbourhood": "Capitol Hill",
+            "locality": "Seattle",
+            "county": "King County",
+        },
+        "Capitol Hill",
+        "Seattle",
+    ),
+    (
+        "US borough",
+        {
+            "country_code": "US",
+            "neighbourhood": "Park Slope",
+            "borough": "Brooklyn",
+            "locality": "New York",
+            "county": "Kings County",
+        },
+        "Park Slope",
+        "New York",
+    ),
+    (
+        "US township",
+        {
+            "country_code": "US",
             "locality": "Arlington",
             "localadmin": "Arlington Township",
-            "region": "Michigan",
-            "country_code": "US",
-        }
-    }
-    found = components_of("GeocodeEarth", raw)
-    assert found["city"] == "Arlington"
-    assert found["locality"] == "Arlington Township"
+        },
+        "Arlington Township",
+        "Arlington",
+    ),
+    (
+        "GB",
+        {
+            "country_code": "GB",
+            "neighbourhood": "Camden Town",
+            "borough": "Camden",
+            "locality": "London",
+            "county": "Lambeth",
+            "macrocounty": "Greater London",
+        },
+        "Camden Town",
+        "London",
+    ),
+    (
+        "DE",
+        {
+            "country_code": "DE",
+            "neighbourhood": "Kreuzberg",
+            "borough": "Friedrichshain-Kreuzberg",
+            "locality": "Berlin",
+            "localadmin": "Berlin",
+        },
+        "Kreuzberg",
+        "Berlin",
+    ),
+    (
+        "JP",
+        {
+            "country_code": "JP",
+            "borough": "Shibuya",
+            "locality": "Tokyo",
+            "county": "Shibuya",
+        },
+        "Shibuya",
+        "Tokyo",
+    ),
+    (
+        "ZA",
+        {
+            "country_code": "ZA",
+            "neighbourhood": "Sea Point",
+            "locality": "Cape Town",
+            "localadmin": "City of Cape Town",
+            "county": "City of Cape Town",
+        },
+        "Sea Point",
+        "Cape Town",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("properties", "suburb", "city"),
+    [pytest.param(p, s, c, id=label) for label, p, s, c in PELIAS_PLACES],
+)
+def test_geocode_earth_suburb_and_city_by_country(
+    properties: dict[str, str], suburb: str | None, city: str | None
+) -> None:
+    found = components_of("GeocodeEarth", {"properties": properties})
+    assert (found["locality"], found["city"]) == (suburb, city)

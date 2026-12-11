@@ -1,8 +1,9 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
   - Precision, confidence and component mappings for Geocode.earth,
     OpenCage, HERE, MapBox and Geocodio checked against recorded live
-    responses. Geocode.earth's New Zealand suburb and city were swapped
-    and are fixed. MapBox is no longer cached by default (its terms forbid
+    responses. Geocode.earth's suburb and city are read per country, as
+    recorded across 20-odd countries: New Zealand and Australia put the
+    suburb in `locality`, unlike the rest. MapBox is no longer cached by default (its terms forbid
     caching temporary results) and HERE is cached for at most 30 days.
   - limits.concurrency: how many requests to a provider geocode_many() and
     reverse_many() keep in flight at once (default 1); the rate limit
