@@ -17,7 +17,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
       libpostal (pypostal) for providers that return only a string, behind an
       optional extra. Every built-in provider now has a structured mapping,
       so this helps only providers added with `register_components`.
-- [ ] **Async pool.** `AsyncGeocoderPool` using geopy's asyncio adapters.
 
 ## Housekeeping
 
@@ -25,6 +24,14 @@ Working list, roughly in priority order. Tick things off as they land; keep
       trusted-publishing workflow on tag push. (On hold.)
 - [ ] Read the Docs: project exists but has never built. Set the default
       branch and re-add the GitHub webhook. (On hold.)
+
+## Not doing
+
+- **Async pool.** errorgeopy's uses are mostly offline (batches,
+  notebooks, the CLI), and `geocode_many()` already runs providers in
+  parallel. In an async web framework, `asyncio.to_thread(pool.geocode, q)`
+  is enough (README: "From async code"); a native async pool would double
+  the rate-limit, retry, cache and concurrency code for little gain.
 
 ## Done
 

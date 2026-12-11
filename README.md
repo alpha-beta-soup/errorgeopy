@@ -455,6 +455,24 @@ GoogleV3:
   cache: {policy: point, max_age: 604800}
 ```
 
+### From async code
+
+errorgeopy is synchronous. In an async web framework (FastAPI, aiohttp,
+Starlette), run each call in a thread so the event loop keeps serving other
+requests while the providers answer. One pool can be shared: its cache and
+each provider's rate limit are safe across threads.
+
+```python
+import asyncio
+
+pool = GeocoderPool.fromfile("config.yml", cache="geocodes.sqlite")
+
+
+async def check(address: str) -> float | None:
+    result = await asyncio.to_thread(pool.geocode, address)
+    return result.first_choices().agreement(100)
+```
+
 ### Command line
 
 The same from the shell. `errorgeopy geocode` and `errorgeopy reverse` take
