@@ -5,20 +5,7 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-- [ ] **Region levels: decide and implement.** Surveyed live on 2026-12-11
-      (GB, ES, FR, IT, BE, IE, NL, JP, CA, US, DE, NZ). Nominatim, OpenCage,
-      HERE, ArcGIS and Photon give the first-level ISO 3166-2 subdivision
-      (England, Catalunya, Auvergne-Rhône-Alpes, Toscana); Geocode.earth
-      gives the level below as `region` (London, Barcelona, Rhône, Firenze)
-      and the first level as `macroregion`, with non-ISO codes at both;
-      Mapbox gives the first level in GB but the province or department in
-      ES, FR, IT, BE and IE. Proposed: `region_code` is always the
-      first-level subdivision (roll codes up through pycountry's parents;
-      look names up at every level, then roll up; try each part of "Cymru /
-      Wales" and pycountry's bracketed alternatives), and read
-      Geocode.earth's `macroregion` as the region. A prototype took region
-      agreement on first choices from 0.75 to 0.88 (London, Cardiff,
-      Barcelona, Lyon), 0.62 to 0.88 (Firenze) and 0.50 to 0.75 (Dublin).
+Nothing queued.
 
 ## Housekeeping
 
@@ -42,6 +29,9 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Done
 
+- [x] Region levels: `region_code` is the first-level ISO 3166-2
+      subdivision, lower levels rolled up through pycountry; Geocode.earth's
+      `macroregion` read as its region. Surveyed live across 12 countries.
 - [x] Covariance ellipse, medoid circle and provider boxes drawn in
       `explore()` (layers) and the demo (checkboxes); shapes over 2,500 km
       across are listed as too large rather than drawn.

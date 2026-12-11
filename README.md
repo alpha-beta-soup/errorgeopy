@@ -354,8 +354,18 @@ only codes already in final form are kept.
 
 An answer without a code still agrees with a code when it uses the same name
 as an answer that has that code, as Photon's "Bayern" does with Nominatim's
-"Bayern" (`DE-BY`). Codes settle naming, not real differences:
-Geocode.earth's region for 10 Downing Street is London, not England.
+"Bayern" (`DE-BY`).
+
+Providers also disagree on which level is the region. Most give the
+first-level subdivision of ISO 3166-2 (England, Catalunya, Toscana), but
+Geocode.earth gives the level below (London, Barcelona, Firenze) and Mapbox
+does in some countries (the province of Barcelona, the Rhône department).
+`region_code` is always the first level: with pycountry, a lower-level code
+or name is rolled up to the region that contains it (`ES-B` to `ES-CT`,
+"Rhône" to `FR-ARA`), and Geocode.earth's `macroregion` is read as its
+region. The names stay as each provider wrote them, so Mapbox's "Florence"
+comes with `IT-52`, Tuscany. In Ireland, ISO's first level is the
+province, so County Dublin is `IE-L`, Leinster.
 
 ### Agreement
 

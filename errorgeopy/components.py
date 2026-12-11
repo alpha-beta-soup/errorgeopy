@@ -291,6 +291,10 @@ def pelias(raw: Mapping[str, Any]) -> Mapping[str, Any]:
       Ballarat). A country town outside any city takes its council's name
       (Mudgee in Mid-Western Regional), and Hobart and Canberra suburbs
       carry no city at all.
+
+    The region is the ``macroregion`` where there is one (England,
+    Catalonia, Tuscany), since Who's On First's ``region`` there is the
+    level below (London, Barcelona, Firenze).
     """
     props = raw.get("properties")
     country = _first(props, "country_code")
@@ -306,15 +310,24 @@ def pelias(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     else:
         locality = _first(props, "neighbourhood", "borough", "localadmin")
         city = _first(props, "locality", "county")
+    # Who's On First's region is one level below everyone else's where a
+    # country has a macroregion (London in England, Rhône in
+    # Auvergne-Rhône-Alpes), so the macroregion is the region. Its codes are
+    # not ISO at either level, and errorgeopy.iso drops them.
+    if _first(props, "macroregion"):
+        region = _first(props, "macroregion")
+        region_code = _first(props, "macroregion_a")
+    else:
+        region, region_code = _first(props, "region"), _first(props, "region_a")
     return {
         "house_number": _first(props, "housenumber"),
         "street": _first(props, "street"),
         "locality": locality,
         "city": city,
-        "region": _first(props, "region"),
+        "region": region,
         "postcode": _first(props, "postalcode"),
         "country": _first(props, "country"),
-        "region_code": _first(props, "region_a"),
+        "region_code": region_code,
         "country_code": _first(props, "country_code", "country_a"),
     }
 

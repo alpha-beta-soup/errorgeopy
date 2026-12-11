@@ -19,7 +19,10 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     converted from three-letter and short forms, and looked up from names
     where none was sent (errorgeopy.iso). component_agreement() and
     agreed_components compare country and region by code, so
-    "Deutschland" and "Germany" agree. ArcGIS is asked for Country and
+    "Deutschland" and "Germany" agree. region_code is always the
+    first-level ISO 3166-2 subdivision: lower-level codes and names are
+    rolled up (ES-B to ES-CT), and Geocode.earth's macroregion is read as
+    its region, since its region is a level lower (London, not England). ArcGIS is asked for Country and
     RegionAbbr, and its place-name answers no longer lose their region and
     country.
   - Unitless measures of disagreement. contradiction(): the share of pairs

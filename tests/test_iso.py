@@ -68,7 +68,9 @@ def test_country_code(code: Any, name: Any, expected: str | None) -> None:
         (None, "Wellington", "NZ", "NZ-WGN"),  # ISO: "Greater Wellington"
         (None, "England", "GB", "GB-ENG"),
         (None, "Wales", "GB", "GB-WLS"),  # ISO: "Wales [Cymru GB-CYM]"
-        (None, "London", "GB", None),  # Geocode.earth: not a top-level region
+        # Not ISO at any level, but the City of London (GB-LND) is the only
+        # subdivision with "London" in its name, and it is in England.
+        (None, "London", "GB", "GB-ENG"),
         (None, "Virginia", "US", "US-VA"),  # not West Virginia
         (None, "Carolina", "US", None),  # North or South: ambiguous
         (None, "Region", "NZ", None),  # nothing distinctive
@@ -318,3 +320,162 @@ def test_arcgis_locality_keeps_region_and_country() -> None:
     found = components_of("ArcGIS", raw)
     assert found["region"] == "Wellington" and found["country"] == "New Zealand"
     assert (found["region_code"], found["country_code"]) == ("NZ-WGN", "NZ")
+
+
+# --------------------------------------------------------------------------- #
+# Region levels: everything rolled up to the first-level subdivision.
+# Codes and names as sent by providers in a live survey (December 2026).
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("code", "name", "country", "expected"),
+    [
+        # Mapbox's region is the province or department in these countries.
+        ("ES-B", "Barcelona", "ES", "ES-CT"),
+        ("FR-69", "Rhône", "FR", "FR-ARA"),
+        ("IT-FI", "Florence", "IT", "IT-52"),
+        ("BE-VAN", "Antwerp", "BE", "BE-VLG"),
+        ("IE-D", "County Dublin", "IE", "IE-L"),
+        # Geocode.earth's lower-level ISO codes (Cardiff, Edinburgh).
+        ("CRF", "Cardiff", "GB", "GB-WLS"),
+        ("EDH", "Edinburgh", "GB", "GB-SCT"),
+        # First-level codes are kept as they are.
+        ("GB-ENG", None, "GB", "GB-ENG"),
+        ("NL-NH", None, "NL", "NL-NH"),
+        # Names at a lower level, rolled up: no code, or a code that is not
+        # ISO (Geocode.earth's "RH" and "AN").
+        ("RH", "Rhône", "FR", "FR-ARA"),
+        (None, "Firenze", "IT", "IT-52"),
+        ("AN", "Antwerpen", "BE", "BE-VLG"),
+        (None, "Dublin", "IE", "IE-L"),
+        (None, "County Dublin", "IE", "IE-L"),
+        (None, "Barcelona", "ES", "ES-CT"),
+        # Bilingual names (Nominatim, Photon) and bracketed ISO alternatives.
+        (None, "Cymru / Wales", "GB", "GB-WLS"),
+        (None, "Alba / Scotland", "GB", "GB-SCT"),
+        (None, "Cataluña", "ES", "ES-CT"),  # ISO: "Catalunya [Cataluña]"
+        # Prefectures.
+        (None, "Kyoto Prefecture", "JP", "JP-26"),
+        # Known gaps: English names that ISO does not list.
+        (None, "Flemish Region", "BE", None),  # ISO: "Vlaams Gewest"
+        (None, "Catalonia", "ES", None),
+    ],
+)
+def test_region_rolled_up_to_first_level(
+    code: str | None, name: str | None, country: str, expected: str | None
+) -> None:
+    assert iso.region_code(code, name, country) == expected
+
+
+def test_region_not_rolled_up_without_pycountry(no_pycountry: None) -> None:
+    # Unchecked, so the provider's own level is kept.
+    assert iso.region_code("FR-69", "Rhône", "FR") == "FR-69"
+    assert iso.region_code("FR-ARA", None, "FR") == "FR-ARA"
+
+
+def test_iso_names() -> None:
+    assert iso._iso_names("Wales [Cymru GB-CYM]") == ["Wales", "Cymru"]
+    assert iso._iso_names("Catalunya [Cataluña]") == ["Catalunya", "Cataluña"]
+    assert iso._iso_names("Bayern") == ["Bayern"]
+    assert iso._provider_names("Cymru / Wales") == ["Cymru / Wales", "Cymru", "Wales"]
+    assert iso._provider_names("Bayern") == ["Bayern"]
+
+
+FIRENZE: list[tuple[str, dict[str, Any]]] = [
+    (
+        "Nominatim",
+        {
+            "address": {
+                "state": "Toscana",
+                "ISO3166-2-lvl4": "IT-52",
+                "county": "Firenze",
+                "ISO3166-2-lvl6": "IT-FI",
+                "country_code": "it",
+            }
+        },
+    ),
+    (
+        "ArcGIS",
+        {"attributes": {"Region": "Toscana", "RegionAbbr": "", "Country": "ITA"}},
+    ),
+    ("Photon", {"properties": {"state": "Toscana", "countrycode": "IT"}}),
+    (
+        "GeocodeEarth",
+        {
+            "properties": {
+                "macroregion": "Tuscany",
+                "region": "Firenze",
+                "region_a": "FI",
+                "country_code": "IT",
+            }
+        },
+    ),
+    (
+        "OpenCage",
+        {
+            "components": {
+                "state": "Tuscany",
+                "ISO_3166-2": ["IT-52", "IT-FI"],
+                "ISO_3166-1_alpha-2": "IT",
+            }
+        },
+    ),
+    (
+        "HereV7",
+        {"address": {"state": "Toscana", "county": "Firenze", "countryCode": "ITA"}},
+    ),
+    (
+        "MapBox",
+        {
+            "place_type": ["poi"],
+            "context": [
+                {"id": "region.1", "text": "Florence", "short_code": "IT-FI"},
+                {"id": "country.2", "text": "Italy", "short_code": "it"},
+            ],
+        },
+    ),
+]
+
+
+def test_firenze_regions_agree() -> None:
+    result = collection(FIRENZE)
+    assert [c.components["region"] for c in result] == [
+        "Toscana",
+        "Toscana",
+        "Toscana",
+        "Tuscany",  # Geocode.earth's macroregion, not its region "Firenze"
+        "Tuscany",
+        "Toscana",
+        "Florence",  # Mapbox's name is kept; its code is rolled up
+    ]
+    assert result.component_agreement()["region"] == 1.0
+    # Geocode.earth's "Tuscany" has no ISO name or code; it joins IT-52
+    # through OpenCage, which uses the same name with that code.
+    assert result[3].components["region_code"] is None
+
+
+def test_geocode_earth_reads_macroregion() -> None:
+    london = {
+        "properties": {
+            "macroregion": "England",
+            "region": "London",
+            "country_code": "GB",
+        }
+    }
+    found = components_of("GeocodeEarth", london)
+    assert (found["region"], found["region_code"]) == ("England", "GB-ENG")
+    lyon = {
+        "properties": {
+            "macroregion": "Auvergne-Rhone-Alpes",
+            "macroregion_a": "AR",  # not ISO: FR-ARA
+            "region": "Rhône",
+            "region_a": "RH",
+            "country_code": "FR",
+        }
+    }
+    found = components_of("GeocodeEarth", lyon)
+    assert (found["region"], found["region_code"]) == ("Auvergne-Rhone-Alpes", "FR-ARA")
+    # Without a macroregion, the region as before.
+    nz = {"properties": {"region": "Wellington Region", "country_code": "NZ"}}
+    assert components_of("GeocodeEarth", nz)["region"] == "Wellington Region"

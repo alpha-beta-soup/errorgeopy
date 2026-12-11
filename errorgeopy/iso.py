@@ -4,20 +4,27 @@ differently ("Deutschland" and "Germany", "United States" and "United
 States of America", "Wellington" and "Wellington Region"), but most of them
 also send a code.
 
-Codes are canonical as ISO 3166-1 alpha-2 for countries (``"DE"``) and ISO
-3166-2 for regions (``"DE-BY"``). What each provider sends is read by its
+Codes are canonical as ISO 3166-1 alpha-2 for countries (``"DE"``) and, for
+regions, the first-level ISO 3166-2 subdivision (``"DE-BY"``): the state,
+province, region or constituent country directly below the country.
+Providers do not agree on the level they call a region (Geocode.earth gives
+London where the rest give England; Mapbox gives the province of Barcelona
+where the rest give Catalonia), so a code or name for a lower level is
+rolled up to the first level that contains it. What each provider sends is read by its
 components mapping (:mod:`errorgeopy.components`) and resolved here:
 
 - With `pycountry <https://pypi.org/project/pycountry/>`_ installed (the
   ``countries`` extra), three-letter country codes become two-letter ones,
   short region codes (``"BY"``) are prefixed with the country, every code is
   checked against the ISO 3166 lists (Geocode.earth's ``"WG"`` for
-  Wellington is not ISO, and is dropped), and a name without a code is looked
-  up: a country by its ISO name or official name, a region by its ISO name
-  among the country's top-level subdivisions.
+  Wellington is not ISO, and is dropped) and lower-level region codes are
+  rolled up (``"ES-B"``, the province of Barcelona, to ``"ES-CT"``). A name
+  without a code is looked up: a country by its ISO name or official name, a
+  region by its ISO name at any level, rolled up likewise ("Rhône", the
+  department, is in ``"FR-ARA"``).
 - Without it, only codes that are already canonical are kept: two-letter
   country codes, and region codes in full (``"NZ-WGN"``) that start with the
-  answer's country code.
+  answer's country code, unchecked and not rolled up.
 
 pycountry's lists come from Debian's ``iso-codes`` package, so errorgeopy
 keeps no list of its own.
@@ -41,7 +48,9 @@ _ALPHA3 = re.compile(r"^[A-Z]{3}$")
 _SUBDIVISION = re.compile(r"^([A-Z]{2})-([A-Z0-9]{1,3})$")
 _SHORT = re.compile(r"^[A-Z0-9]{1,3}$")
 
-_GENERIC = frozenset({"region", "state", "province", "county", "of", "the"})
+_GENERIC = frozenset(
+    {"region", "state", "province", "county", "prefecture", "of", "the"}
+)
 """Words that providers add to a region's name ("Wellington Region") and
 that say nothing about which region it is."""
 
@@ -101,16 +110,19 @@ def country_code(code: object = None, name: object = None) -> str | None:
 def region_code(
     code: object = None, name: object = None, country: str | None = None
 ) -> str | None:
-    """The ISO 3166-2 code for a region within ``country`` (an alpha-2
-    code), from the code a provider sent, in full (``"US-IL"``) or short
-    (``"IL"``), or failing that and with pycountry installed, from its name.
-    None if neither resolves, or if the code names a region of another
-    country.
+    """The first-level ISO 3166-2 code for a region within ``country`` (an
+    alpha-2 code), from the code a provider sent, in full (``"US-IL"``) or
+    short (``"IL"``), or failing that and with pycountry installed, from its
+    name. A lower-level code or name is rolled up to the first-level
+    subdivision that contains it. None if neither resolves, or if the code
+    names a region of another country.
 
         >>> region_code("by", country="DE")  # doctest: +SKIP
         'DE-BY'
         >>> region_code(name="Wellington Region", country="NZ")  # doctest: +SKIP
         'NZ-WGN'
+        >>> region_code("FR-69")  # the Rhône department  # doctest: +SKIP
+        'FR-ARA'
     """
     pc = _pycountry()
     text = _clean(code)
@@ -128,35 +140,88 @@ def region_code(
             if text == full:
                 return full
         elif pc.subdivisions.get(code=full) is not None:
-            return full
+            return _first_level(full)
     if pc is not None and country is not None and isinstance(name, str):
         return _region_by_name(country, name)
     return None
 
 
+def _first_level(code: str) -> str:
+    """The first-level subdivision that contains subdivision ``code``,
+    following pycountry's parent links; ``code`` itself if it is one."""
+    pc = _pycountry()
+    if pc is None:
+        return code
+    seen = {code}
+    while True:
+        found = pc.subdivisions.get(code=code)
+        parent = getattr(found, "parent_code", None) if found is not None else None
+        if not parent or parent in seen:
+            return code
+        seen.add(parent)
+        code = str(parent)
+
+
+_BRACKETS = re.compile(r"\s*\[(.*?)\]")
+
+
+def _iso_names(name: str) -> list[str]:
+    """The names in a pycountry subdivision name: the name itself and any
+    alternatives in brackets, without the codes that may come with them
+    ("Wales [Cymru GB-CYM]" is Wales and Cymru)."""
+    names = [_BRACKETS.sub("", name)]
+    for inner in _BRACKETS.findall(name):
+        words = [w for w in inner.split() if not _SUBDIVISION.match(w)]
+        names.append(" ".join(words))
+    return [n for n in names if n.strip()]
+
+
+def _provider_names(name: str) -> list[str]:
+    """The name as given, then each part of a bilingual name ("Cymru /
+    Wales", "Alba / Scotland")."""
+    parts = [p for p in (part.strip() for part in name.split("/")) if p]
+    return [name] + (parts if len(parts) > 1 else [])
+
+
 @lru_cache(maxsize=4096)
 def _region_by_name(country: str, name: str) -> str | None:
-    """The code of the top-level subdivision of ``country`` whose ISO name
-    is ``name`` (compared as tokens), or failing that the only one whose
-    name contains every distinctive word of ``name`` ("Wellington" and
-    "Wellington Region" are both in "Greater Wellington")."""
+    """The first-level subdivision of ``country`` named ``name``: the one
+    whose ISO name (at any level, rolled up) is ``name`` compared as tokens;
+    failing that the only first-level one whose name contains every
+    distinctive word of ``name`` ("Wellington" and "Wellington Region" are
+    both in "Greater Wellington"); failing that the only one at any level.
+    Each part of a bilingual name is tried in turn."""
     pc = _pycountry()
     if pc is None:
         return None
-    words = _utils.tokens(name)
-    if not words:
-        return None
-    top = [
-        s
+    named = [
+        (
+            str(s.code),
+            getattr(s, "parent_code", None) is None,
+            [_utils.tokens(n) for n in _iso_names(str(s.name))],
+        )
         for s in pc.subdivisions.get(country_code=country) or ()
-        if getattr(s, "parent_code", None) is None
     ]
-    named = [(str(s.code), _utils.tokens(str(s.name))) for s in top]
-    for code, tokens in named:
-        if tokens == words:
-            return code
-    wanted = set(words) - _GENERIC
-    if not wanted:
-        return None
-    found = [code for code, tokens in named if wanted <= set(tokens)]
-    return found[0] if len(found) == 1 else None
+    for candidate in _provider_names(name):
+        words = _utils.tokens(candidate)
+        if not words:
+            continue
+        exact = {_first_level(c) for c, _, names in named if words in names}
+        if len(exact) == 1:
+            return exact.pop()
+        if exact:
+            continue  # the name is ambiguous
+        wanted = set(words) - _GENERIC
+        if not wanted:
+            continue
+        for first_only in (True, False):
+            found = {
+                _first_level(c)
+                for c, first, names in named
+                if (first or not first_only) and any(wanted <= set(n) for n in names)
+            }
+            if len(found) == 1:
+                return found.pop()
+            if found:
+                break
+    return None
