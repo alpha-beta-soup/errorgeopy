@@ -39,3 +39,5 @@ configuration.yml
 # local secrets and provider configuration
 .env
 config.local.yml
+# geocoding caches (providers' results)
+*.sqlite
