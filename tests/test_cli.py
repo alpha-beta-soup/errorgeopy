@@ -358,7 +358,7 @@ def test_all_providers_answering(pool: GeocoderPool) -> None:
 
 
 def test_formats_are_documented() -> None:
-    assert FORMATS == ("text", "geojson", "csv", "summary")
+    assert FORMATS == ("text", "geojson", "csv", "summary", "report", "report-csv")
 
 
 def test_module_entry_point() -> None:
@@ -398,3 +398,215 @@ def test_first_applies_after_the_filters() -> None:
     # --first --at-least point: Photon's best point, not nothing.
     args.at_least = Precision.POINT
     assert _view(g, args).addresses == ["point"]
+
+
+# --------------------------------------------------------------------------- #
+# Triage (--flag) and the provider report
+# --------------------------------------------------------------------------- #
+
+
+class ByQuery(GeopyGeocoder):  # type: ignore[misc]
+    """Answers each query from a table; no entry is no match."""
+
+    def __init__(self, table: dict[str, list[GeopyLocation]]) -> None:
+        super().__init__()
+        self.table = table
+
+    def geocode(self, query: Any, *, exactly_one: bool = True, **kwargs: Any) -> Any:
+        found = self.table.get(str(query), [])
+        if exactly_one:
+            return found[0] if found else None
+        return found
+
+
+@pytest.fixture(autouse=True)
+def by_query_precision() -> Any:
+    """Auckland is a region, everything else a locality."""
+    from errorgeopy import Precision, precision
+    from errorgeopy.precision import register_precision
+
+    register_precision(
+        "ByQuery",
+        lambda raw: (
+            Precision.REGION if raw["address"] == "Auckland" else Precision.LOCALITY
+        ),
+    )
+    yield
+    precision._REGISTRY.pop("ByQuery", None)
+
+
+def triage_pool() -> GeocoderPool:
+    """Three queries: "agreed" (three providers within metres), "split"
+    (Stray answers in Auckland, as a region) and "lonely" (only Alpha
+    answers). Every other answer is a locality in Petone."""
+    near = {
+        "Alpha": (-41.2235, 174.8710),
+        "Beta": (-41.2230, 174.8700),
+        "Gamma": (-41.2240, 174.8705),
+    }
+    tables: dict[str, dict[str, list[GeopyLocation]]] = {n: {} for n in near}
+    tables["Stray"] = {"split": [located("Auckland", -36.8485, 174.7633)]}
+    for name, (lat, lon) in near.items():
+        tables[name]["agreed"] = [located("Petone", lat, lon)]
+        tables[name]["split"] = [located("Petone", lat, lon)]
+    tables["Alpha"]["lonely"] = [located("Petone", *near["Alpha"])]
+    broken = Fake([], error=geopy.exc.GeocoderServiceError("down"))
+    return GeocoderPool(
+        geocoders=[
+            *(
+                Geocoder.from_instance(ByQuery(t), MANY, name=n)
+                for n, t in tables.items()
+            ),
+            Geocoder.from_instance(broken, MANY, name="Broken"),
+        ]
+    )
+
+
+QUERIES = ("agreed", "split", "lonely")
+
+
+def flagged(*conditions: str, extra: tuple[str, ...] = ()) -> list[str]:
+    argv = ["geocode", "-q", "-f", "summary", *extra]
+    for c in conditions:
+        argv += ["--flag", c]
+    code, out, err = run(triage_pool(), *argv, *QUERIES)
+    assert code == 0, err
+    return [row["query"] for row in csv.DictReader(io.StringIO(out))]
+
+
+def test_flag_conditions() -> None:
+    assert flagged() == list(QUERIES)
+    assert flagged("contradiction>0.3") == ["split"]
+    assert flagged("agreement<0.9") == ["split"]
+    assert flagged("radius>1000") == ["split"]
+    assert flagged("radius<=1000") == ["agreed"]  # lonely has no radius
+    # The natural cut splits even answers metres apart, so entropy is
+    # defined for both measurable queries; one answer has none.
+    assert flagged("entropy>=0") == ["agreed", "split"]
+    assert flagged("entropy>1") == []
+    assert flagged("providers<2") == ["lonely"]
+    assert flagged("response<0.5") == ["lonely"]  # 1 of 5
+    assert flagged("response>0.6") == ["split"]  # 4 of 5; agreed is 3 of 5
+    assert flagged("response>=0.6") == ["agreed", "split"]
+    # Repeated conditions: any of them.
+    assert flagged("agreement<0.9", "providers<2") == ["split", "lonely"]
+    assert flagged("AGREEMENT < 0.9") == ["split"]
+
+
+def test_undefined_measures_never_flag() -> None:
+    # "lonely" has one candidate: no agreement, radius, contradiction or
+    # entropy, so neither side of any of those conditions flags it.
+    for metric in ("agreement", "radius", "contradiction", "entropy"):
+        assert "lonely" not in flagged(f"{metric}<1e12")
+        assert "lonely" not in flagged(f"{metric}>-1")
+
+
+def test_flag_applies_after_the_views() -> None:
+    # Without Stray's region-level answer, "split" agrees.
+    assert flagged("agreement<0.9", extra=("--at-least", "locality")) == []
+    assert flagged("providers<3", extra=("--at-least", "locality")) == ["lonely"]
+    assert flagged("providers>=3", extra=("--first",)) == ["agreed", "split"]
+
+
+def test_flag_with_text_output() -> None:
+    code, out, _ = run(
+        triage_pool(), "geocode", "-q", "--flag", "providers<2", *QUERIES
+    )
+    assert code == 0
+    assert out.startswith("lonely\n") and "agreed" not in out and "split" not in out
+
+
+@pytest.mark.parametrize(
+    ("condition", "message"),
+    [
+        ("contradiction", "quote the condition"),
+        ("contradiction=0.3", "is not METRIC<VALUE"),
+        ("bogus>1", "'bogus' is not a metric"),
+        ("agreement<high", "'high' in 'agreement<high' is not a number"),
+        ("radius>nan", "is not finite"),
+        ("radius>inf", "is not finite"),
+        (">0.3", "is not METRIC<VALUE"),
+    ],
+)
+def test_flag_errors(
+    condition: str, message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["geocode", "--flag", condition, "a"], pool=triage_pool())
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "argument --flag" in err and message in err
+
+
+def test_condition_parsing() -> None:
+    from errorgeopy.cli import Condition, _condition
+
+    assert _condition("contradiction>0.3") == Condition("contradiction", ">", 0.3)
+    assert _condition(" agreement <= 0.5 ") == Condition("agreement", "<=", 0.5)
+    assert _condition("radius>=1e4") == Condition("radius", ">=", 10000.0)
+    assert str(_condition("radius>=1e4")) == "radius>=10000"
+
+
+def test_report_text() -> None:
+    code, out, err = run(triage_pool(), "geocode", "-q", "-f", "report", *QUERIES)
+    assert code == 0 and err == ""
+    lines = out.splitlines()
+    assert lines[0] == "3 queries, 5 providers"
+    assert lines[2].split()[:3] == ["provider", "asked", "answered"]
+    stray = next(line for line in lines if line.startswith("Stray "))
+    assert "33%" in stray and "1 (100%)" in stray and "region 1" in stray
+    broken = next(line for line in lines if line.startswith("Broken "))
+    assert broken.split()[1:5] == ["3", "0%", "0%", "100%"]
+    assert "median distance between first choices" in out
+    assert "5 Broken" not in out  # no first choices, so not in the matrix
+    assert "odd one out (at 1000 m)" in out
+
+
+def test_report_csv() -> None:
+    code, out, _ = run(triage_pool(), "geocode", "-q", "-f", "report-csv", *QUERIES)
+    assert code == 0
+    rows = {row["provider"]: row for row in csv.DictReader(io.StringIO(out))}
+    assert list(rows) == ["Alpha", "Beta", "Gamma", "Stray", "Broken"]
+    stray, alpha = rows["Stray"], rows["Alpha"]
+    assert (stray["asked"], stray["answered"], stray["no_match"]) == ("3", "1", "2")
+    assert stray["odd_one_out"] == "1" and stray["odd_one_out_rate"] == "1.0"
+    assert int(stray["median_distance"]) > 400_000
+    assert alpha["first_choices"] == "3" and alpha["compared"] == "2"
+    assert alpha["precision_locality"] == "3" and alpha["precision_point"] == "0"
+    assert rows["Broken"]["failure_rate"] == "1.0"
+    assert rows["Broken"]["median_distance"] == ""
+
+
+def test_report_of_flagged_queries_and_views() -> None:
+    code, out, _ = run(
+        triage_pool(),
+        "geocode",
+        "-q",
+        "-f",
+        "report-csv",
+        "--flag",
+        "contradiction>0",
+        *QUERIES,
+    )
+    assert code == 0
+    rows = {row["provider"]: row for row in csv.DictReader(io.StringIO(out))}
+    assert rows["Alpha"]["asked"] == "1"  # only "split"
+    code, out, _ = run(
+        triage_pool(), "geocode", "-q", "-f", "report", "--flag", "providers>9", "a"
+    )
+    assert code == 0 and out == "0 queries, 0 providers\n"
+
+
+def test_report_with_confidence(pool: GeocoderPool) -> None:
+    code, out, _ = run(pool, "geocode", "-q", "-f", "report-csv", "a", "b")
+    rows = {row["provider"]: row for row in csv.DictReader(io.StringIO(out))}
+    assert rows["Alpha"]["confidence"] == "0.95"  # its first choice only
+    assert rows["Alpha"]["confidences"] == "2"
+    assert rows["Beta"]["confidence"] == ""
+    code, out, _ = run(pool, "geocode", "-q", "-f", "report", "a")
+    assert "0.95 (1)" in out
+
+
+def test_report_reverse(pool: GeocoderPool) -> None:
+    code, out, _ = run(pool, "reverse", "-q", "-f", "report", "--", "-41.21,174.906")
+    assert code == 0 and out.startswith("1 query, 2 providers\n")

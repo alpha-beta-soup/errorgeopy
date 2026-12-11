@@ -525,6 +525,32 @@ for result in tqdm(pool.geocode_many(addresses), total=len(addresses)):
     features += result.clusters().features()
 ```
 
+### Comparing providers across a batch
+
+One query says which providers disagree about one address; a batch says which providers to trust for your addresses. `batch_report()` summarises each provider across many results, in one pass, so `geocode_many()` can go straight in:
+
+```python
+from errorgeopy import batch_report
+
+report = batch_report(pool.geocode_many(addresses))
+
+photon = report.providers["Photon"]  # a ProviderReport
+photon.asked, photon.answered, photon.no_match, photon.failed  # counts of queries
+photon.answer_rate, photon.no_match_rate, photon.failure_rate  # ... over asked
+photon.median_distance  # metres from its first choice to the medoid of the first choices
+photon.p90_distance  # ... the 90th percentile: how far off it is when it is off
+photon.odd_one_out, photon.odd_one_out_rate  # times it was odd_one_out(), and the share
+photon.precisions  # {Precision.POINT: count, ..., Precision.UNKNOWN: count}: of its first choices
+photon.confidence  # mean match confidence of its first choices, or None
+
+report.median_distance("Photon", "ArcGIS")  # metres between their first choices
+report.pairs  # a ProviderPair, with median and p90, for every pair that met
+```
+
+Each provider counts once per query: everything about answers is measured on each result's `first_choices()`. Distance from the medoid and the odd one out are counted only over queries with first choices from at least three providers (`compared`), since with two the medoid is simply whichever came first, and `odd_one_out()` needs three. Results are taken as given, so pass views to measure what they hold: `batch_report(r.at_least(Precision.STREET) for r in results)`. `distance=` is passed to `odd_one_out()`. Results built by hand without `asked` contribute their candidates but no response counts. The report is numbers only; plot it however you like.
+
+A provider that is often the odd one out, or has a long 90th-percentile distance, is the one to look at first, but the report cannot say which provider is right: a provider can be alone and correct.
+
 ### From async code
 
 errorgeopy is synchronous. In an async web framework (FastAPI, aiohttp, Starlette), run each call in a thread so the event loop keeps serving other requests while the providers answer. One pool can be shared: its cache and each provider's rate limit are safe across threads.
@@ -548,6 +574,10 @@ The same from the shell. `errorgeopy geocode` and `errorgeopy reverse` take quer
 
 `--precision` (exactly), `--at-least`, `--at-most` and `--confident` narrow the candidates as the Python views do, and `--first` then keeps each provider's best-ranked answer that is left: `--first --precision locality` is `first_choices(Precision.LOCALITY)`. `--distance` sets the agreement distance and `--epsilon` the DBSCAN neighbourhood, both in metres and 1000 by default.
 
+`--flag` writes only the queries that need a person. Each condition is a metric, `<`, `>`, `<=` or `>=`, and a number, measured on what is written out (after `--first` and the other filters): `agreement` (at `--distance`), `contradiction`, `entropy` (`cluster_entropy()`), `radius` (`mbc_radius`, metres), `response` (`response_rate`) and `providers` (how many have a candidate). Repeat it to flag queries meeting any of the conditions. Quote each condition, since the shell reads `<` and `>` as redirection. A measure that is undefined for a query, such as the agreement of a single answer, never meets a condition, on either side; flag those with `providers<2` or `response<0.5`.
+
+`--format report` prints a table of how each provider fared across the batch (from `batch_report()`, after the filters and `--flag`), and the median distance between each pair of providers' first choices; `--format report-csv` writes the providers' rows as CSV.
+
 ```sh
 errorgeopy geocode "High Street, Lower Hutt"
 errorgeopy geocode --config config.yml --cache geocodes.sqlite \
@@ -555,6 +585,9 @@ errorgeopy geocode --config config.yml --cache geocodes.sqlite \
 errorgeopy geocode --input addresses.csv --format summary --confident 0.9
 errorgeopy reverse -- -41.2296,174.8829          # -- because of the minus sign
 errorgeopy reverse --input points.csv --columns lat,lon --format csv
+errorgeopy geocode --input addresses.csv --first --format summary \
+    --flag 'contradiction>0.3' --flag 'agreement<0.6' --flag 'providers<2'
+errorgeopy geocode --input addresses.csv --cache geocodes.sqlite --first --format report
 errorgeopy geocode --help
 ```
 

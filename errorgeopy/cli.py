@@ -8,6 +8,8 @@ from the shell, one query or a CSV of them, out as text, GeoJSON or CSV.
     errorgeopy geocode --input addresses.csv --column address --format csv
     errorgeopy reverse -- -41.2296,174.8829
     errorgeopy reverse --input points.csv --format summary
+    errorgeopy geocode --input addresses.csv --flag 'contradiction>0.3'
+    errorgeopy geocode --input addresses.csv --first --format report
 
 ``python -m errorgeopy`` runs the same command.
 
@@ -19,26 +21,45 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
+import re
 import sys
 import warnings
 from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from typing import IO, Any, Callable, TypeVar
 
 from geopy.point import Point as GeopyPoint
 
 from errorgeopy import __version__
+from errorgeopy.batch import BatchReport, ProviderReport, batch_report
 from errorgeopy.candidate import Candidate, CandidateCollection
 from errorgeopy.geocode import Geocode
 from errorgeopy.geocoders import ConfigError, GeocoderPool
 from errorgeopy.precision import Precision
 from errorgeopy.reverse import ReverseGeocode
 
-FORMATS = ("text", "geojson", "csv", "summary")
+FORMATS = ("text", "geojson", "csv", "summary", "report", "report-csv")
 """Output formats: ``text`` for reading, ``geojson`` (one FeatureCollection
 of every candidate, with its query as a property), ``csv`` (one row per
 candidate) and ``summary`` (one CSV row per query). ``text`` and
 ``summary`` report how many of the providers asked answered, and which
-found no match or failed."""
+found no match or failed. ``report`` is a table of how each provider fared
+across the whole batch (:func:`~errorgeopy.batch_report`), and
+``report-csv`` the same as one CSV row per provider."""
+
+METRICS: dict[str, str] = {
+    "agreement": "share of candidates within --distance of the medoid, 0 to 1",
+    "contradiction": "share of pairs further apart than their providers allow",
+    "entropy": "cluster entropy, 0 all together to 1 all apart",
+    "radius": "radius of the minimum bounding circle, metres",
+    "response": "share of the providers asked that answered, 0 to 1",
+    "providers": "how many providers have a candidate in the view",
+}
+"""The measures ``--flag`` can test, each of the view that is written out
+(after ``--first`` and the precision and confidence filters)."""
+
+_CONDITION = re.compile(r"^\s*([A-Za-z_]+)\s*(<=|>=|<|>)\s*(\S+)\s*$")
 
 CANDIDATE_COLUMNS = (
     "query",
@@ -80,6 +101,26 @@ SUMMARY_COLUMNS = (
     "medoid_latitude",
     "medoid_longitude",
     "medoid_address",
+)
+REPORT_COLUMNS = (
+    "provider",
+    "results",
+    "asked",
+    "answered",
+    "no_match",
+    "failed",
+    "answer_rate",
+    "no_match_rate",
+    "failure_rate",
+    "first_choices",
+    "compared",
+    "median_distance",
+    "p90_distance",
+    "odd_one_out",
+    "odd_one_out_rate",
+    "confidence",
+    "confidences",
+    *(f"precision_{p}" for p in sorted(Precision, reverse=True)),
 )
 REVERSE_SUMMARY_COLUMNS = (
     "query",
@@ -147,7 +188,22 @@ def _parser() -> argparse.ArgumentParser:
             choices=FORMATS,
             default="text",
             help="text (default): readable; geojson: every candidate as a "
-            "Feature; csv: one row per candidate; summary: one row per query",
+            "Feature; csv: one row per candidate; summary: one row per query; "
+            "report: a table of how each provider fared across the batch; "
+            "report-csv: the same, one CSV row per provider",
+        )
+        sub.add_argument(
+            "--flag",
+            metavar="CONDITION",
+            action="append",
+            type=_condition,
+            default=[],
+            help="write only the queries meeting this condition, METRIC<VALUE "
+            "or METRIC>VALUE (also <=, >=), such as 'contradiction>0.3' or "
+            "'agreement<0.6'; quote it, or the shell reads > as redirection. "
+            "Repeat for any of several conditions. A measure that is undefined "
+            "for a query (agreement of one candidate, say) never meets a "
+            "condition. Metrics: " + ", ".join(METRICS),
         )
         sub.add_argument(
             "--first",
@@ -246,6 +302,76 @@ def _parser() -> argparse.ArgumentParser:
         "latitude,longitude; lat,lon is also recognised)",
     )
     return parser
+
+
+@dataclass(frozen=True)
+class Condition:
+    """One ``--flag`` condition: a metric, a comparison and a value."""
+
+    metric: str
+    operator: str
+    value: float
+
+    def __str__(self) -> str:
+        return f"{self.metric}{self.operator}{self.value:g}"
+
+    def met(self, result: CandidateCollection, distance: float) -> bool:
+        """Whether ``result`` meets the condition; never when the metric is
+        undefined for it."""
+        measured = _measure(result, self.metric, distance)
+        if measured is None:
+            return False
+        if self.operator == "<":
+            return measured < self.value
+        if self.operator == "<=":
+            return measured <= self.value
+        if self.operator == ">":
+            return measured > self.value
+        return measured >= self.value
+
+
+def _measure(result: CandidateCollection, metric: str, distance: float) -> float | None:
+    if metric == "agreement":
+        return result.agreement(distance)
+    if metric == "contradiction":
+        return result.contradiction()
+    if metric == "entropy":
+        return result.cluster_entropy()
+    if metric == "radius":
+        return result.mbc_radius
+    if metric == "response":
+        return result.response_rate
+    return float(len(result.providers))
+
+
+def _condition(text: str) -> Condition:
+    match = _CONDITION.match(text)
+    metrics = ", ".join(METRICS)
+    if match is None:
+        hint = (
+            "; quote the condition, as the shell reads < and > as redirection"
+            if text.strip().lower() in METRICS
+            else ""
+        )
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not METRIC<VALUE or METRIC>VALUE (also <=, >=), "
+            f"such as 'contradiction>0.3'{hint}"
+        )
+    metric, operator, number = match.groups()
+    metric = metric.lower()
+    if metric not in METRICS:
+        raise argparse.ArgumentTypeError(
+            f"{metric!r} is not a metric; choose from {metrics}"
+        )
+    try:
+        value = float(number)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{number!r} in {text!r} is not a number"
+        ) from None
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError(f"{number!r} in {text!r} is not finite")
+    return Condition(metric, operator, value)
 
 
 def _precision(name: str) -> Precision:
@@ -564,6 +690,115 @@ def _summary_reverse(result: ReverseGeocode, args: argparse.Namespace) -> list[A
     ]
 
 
+def _report_row(p: ProviderReport) -> list[Any]:
+    return [
+        p.provider,
+        p.results,
+        p.asked,
+        p.answered,
+        p.no_match,
+        p.failed,
+        _round(p.answer_rate, 3),
+        _round(p.no_match_rate, 3),
+        _round(p.failure_rate, 3),
+        p.first_choices,
+        p.compared,
+        _round(p.median_distance),
+        _round(p.p90_distance),
+        p.odd_one_out,
+        _round(p.odd_one_out_rate, 3),
+        _round(p.confidence, 3),
+        p.confidences,
+        *p.precisions.values(),
+    ]
+
+
+def _precision_mix(p: ProviderReport) -> str:
+    return ", ".join(f"{level} {n}" for level, n in p.precisions.items() if n) or "-"
+
+
+def _text_report(report: BatchReport, out: IO[str]) -> None:
+    """The providers across the batch as two tables: one row per provider,
+    then the median distance between each pair's first choices."""
+    out.write(
+        f"{report.results} quer{'y' if report.results == 1 else 'ies'}, "
+        f"{len(report.providers)} provider"
+        f"{'' if len(report.providers) == 1 else 's'}\n"
+    )
+    if not report.providers:
+        return
+    header = (
+        "provider",
+        "asked",
+        "answered",
+        "no match",
+        "failed",
+        "compared",
+        "median",
+        "p90",
+        "odd one out",
+        "confidence",
+        "precision (first choices)",
+    )
+    rows = [
+        (
+            p.provider,
+            str(p.asked),
+            _fmt_share(p.answer_rate),
+            _fmt_share(p.no_match_rate),
+            _fmt_share(p.failure_rate),
+            str(p.compared),
+            _fmt_metres(p.median_distance),
+            _fmt_metres(p.p90_distance),
+            "-"
+            if p.odd_one_out_rate is None
+            else f"{p.odd_one_out} ({p.odd_one_out_rate:.0%})",
+            "-" if p.confidence is None else f"{p.confidence:.2f} ({p.confidences})",
+            _precision_mix(p),
+        )
+        for p in report.providers.values()
+    ]
+    out.write("\n" + _table(header, rows, left=(0, len(header) - 1)))
+    names = [p.provider for p in report.providers.values() if p.first_choices]
+    if report.pairs:
+        out.write("\nmedian distance between first choices\n")
+        numbered = [f"{i} {name}" for i, name in enumerate(names, 1)]
+        matrix = [
+            (
+                numbered[i],
+                *(
+                    "" if i == j else _fmt_metres(report.median_distance(a, b))
+                    for j, b in enumerate(names)
+                ),
+            )
+            for i, a in enumerate(names)
+        ]
+        out.write(
+            _table(("", *(str(i) for i in range(1, len(names) + 1))), matrix, left=(0,))
+        )
+    out.write(
+        "\ncompared: queries with first choices from at least three providers, "
+        "over which median and p90 (distance from the medoid of the first "
+        f"choices) and odd one out (at {_fmt_metres(report.distance)}) count\n"
+    )
+
+
+def _table(
+    header: Sequence[str], rows: Sequence[Sequence[str]], left: Sequence[int]
+) -> str:
+    """Columns padded to their widest cell, left-aligned where named in
+    ``left`` and right-aligned otherwise."""
+    widths = [max(len(r[i]) for r in [header, *rows]) for i in range(len(header))]
+
+    def line(cells: Sequence[str]) -> str:
+        return "  ".join(
+            c.ljust(w) if i in left else c.rjust(w)
+            for i, (c, w) in enumerate(zip(cells, widths))
+        ).rstrip()
+
+    return "".join(line(r) + "\n" for r in [header, *rows])
+
+
 def _write(
     results: Iterable[Any],
     args: argparse.Namespace,
@@ -573,17 +808,28 @@ def _write(
 ) -> None:
     reverse = args.command == "reverse"
     progress = not args.quiet and total > 1 and err.isatty()
+    conditions: list[Condition] = args.flag
 
     def each() -> Iterator[Any]:
         for i, result in enumerate(results, 1):
             if progress:
                 err.write(f"\r{i}/{total}")
                 err.flush()
-            yield _view(result, args)
+            view = _view(result, args)
+            if not conditions or any(c.met(view, args.distance) for c in conditions):
+                yield view
         if progress:
             err.write("\r" + " " * 12 + "\r")
 
-    if args.format == "text":
+    if args.format in ("report", "report-csv"):
+        report = batch_report(each(), distance=args.distance)
+        if args.format == "report":
+            _text_report(report, out)
+        else:
+            writer = csv.writer(out, lineterminator="\n")
+            writer.writerow(REPORT_COLUMNS)
+            writer.writerows(_report_row(p) for p in report.providers.values())
+    elif args.format == "text":
         for result in each():
             (_text_reverse if reverse else _text_geocode)(result, args, out)
     elif args.format == "geojson":

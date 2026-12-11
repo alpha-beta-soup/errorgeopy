@@ -37,6 +37,14 @@ errorgeopy.reverse
     :undoc-members:
     :show-inheritance:
 
+errorgeopy.batch
+----------------
+
+.. automodule:: errorgeopy.batch
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 errorgeopy.precision
 --------------------
 

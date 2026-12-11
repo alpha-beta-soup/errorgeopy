@@ -9,6 +9,12 @@
 __version__ = "2.0.0"
 
 from errorgeopy._geometry import Ellipse  # noqa: E402
+from errorgeopy.batch import (  # noqa: E402
+    BatchReport,
+    ProviderPair,
+    ProviderReport,
+    batch_report,
+)
 from errorgeopy.bbox import BBox, bbox_of, register_bbox  # noqa: E402
 from errorgeopy.cache import Cache  # noqa: E402
 from errorgeopy.candidate import Candidate, CandidateCollection, Dissent  # noqa: E402
@@ -43,6 +49,7 @@ from errorgeopy.reverse import ReverseGeocode  # noqa: E402
 
 __all__ = [
     "__version__",
+    "BatchReport",
     "BBox",
     "bbox_of",
     "Cache",
@@ -63,8 +70,11 @@ __all__ = [
     "Geocoder",
     "GeocoderPool",
     "Precision",
+    "ProviderPair",
+    "ProviderReport",
     "ReverseGeocode",
     "TYPICAL_RADII",
+    "batch_report",
     "default_geocoders",
     "expand_env",
     "precision_of",
