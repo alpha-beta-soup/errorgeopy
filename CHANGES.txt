@@ -1,4 +1,10 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - ellipse(p) and ellipse_axes(p) on collections: the covariance
+    (standard deviational) ellipse of the answers, and its semi-axes in
+    metres and bearing as an Ellipse, to show which way they disagree.
+    medoid_radius(share) and medoid_circle(share): the circle about the
+    medoid that takes in a share of the answers, which outliers left
+    outside it cannot move.
   - Precision, confidence and component mappings for Geocode.earth,
     OpenCage, HERE, MapBox and Geocodio checked against recorded live
     responses. Geocode.earth's suburb and city are read per country, as

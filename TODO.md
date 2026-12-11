@@ -5,6 +5,10 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
+- [ ] **Provider bounding boxes.** Read the box most providers send with
+      each answer (Nominatim `boundingbox`, Pelias `bbox`, OpenCage
+      `bounds`, HERE `mapView`, Mapbox `bbox`, Photon and ArcGIS `extent`)
+      into `Candidate.bbox`; their union, intersection and k-of-n coverage.
 - [ ] **Normalise country and region components.** Providers name them
       differently ("United States", "United States of America", "US";
       "Wellington Region", "Wellington", "WGN"), so component agreement
@@ -24,6 +28,8 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Done
 
+- [x] Covariance ellipse (`ellipse`, `ellipse_axes`) and medoid circle
+      (`medoid_radius`, `medoid_circle`).
 - [x] Python 3.9+, geopy 2, Shapely 2, pyproj 3; pyproject; GitHub Actions.
 - [x] Geometry in a local metric projection; `mbc_radius`; concave hull ratio.
 - [x] Lazy default pool; offline test suite with a fake geocoder.

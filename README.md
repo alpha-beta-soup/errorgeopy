@@ -87,6 +87,10 @@ result.providers  # the providers that answered at all
 result.multipoint  # shapely MultiPoint of every answer (WGS84)
 result.mbc_radius  # radius of the minimum bounding circle, metres
 result.mbc  # ... and the circle itself, as a polygon
+result.medoid_radius(0.75)  # metres about the medoid holding 3 in 4 answers
+result.medoid_circle(0.75)  # ... and that circle, as a polygon
+result.ellipse_axes()  # Ellipse(semi_major=8932.3, semi_minor=924.4, bearing=48.2): which way answers spread
+result.ellipse(0.95)  # ... and the covariance ellipse itself, as a polygon
 result.agreement(500)  # share of answers within 500 m of the medoid
 result.medoid_distances  # metres from each answer to the medoid
 result.convex_hull  # polygon of disagreement

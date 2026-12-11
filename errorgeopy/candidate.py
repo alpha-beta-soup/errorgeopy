@@ -30,7 +30,8 @@ from numpy.typing import NDArray
 from shapely.geometry import MultiPoint, Point, Polygon, shape
 from shapely.geometry.base import BaseGeometry
 
-from errorgeopy import _clustering, _utils
+from errorgeopy import _clustering, _geometry, _utils
+from errorgeopy._geometry import Ellipse
 from errorgeopy._utils import CoordinateTransform
 from errorgeopy.components import (
     COMPONENTS,
@@ -618,6 +619,85 @@ class CandidateCollection:
         if len(self) < 3:
             return None
         return self._to_wgs84(MultiPoint(self._projected_points()).convex_hull)
+
+    def ellipse(self, p: float = 0.95) -> BaseGeometry | None:
+        """The covariance (standard deviational) ellipse of the candidates
+        as a ``shapely.geometry.Polygon`` in WGS84: centred on the
+        :attr:`centroid`, stretched along the direction in which the
+        answers spread most, and sized to hold share ``p`` of a bivariate
+        normal with the answers' covariance. Unlike a hull or the bounding
+        circle it shows which way the answers disagree, for example along a
+        street. See :meth:`ellipse_axes` for its size and bearing as
+        numbers.
+
+        With the handful of answers a pool returns this describes their
+        spread rather than giving a calibrated interval, and like the
+        centroid it is pulled by outliers; filter first (``first_choices``,
+        ``confident``, a cluster's members) to describe a subset. Needs at
+        least three candidates, or else returns None. Degenerates to a
+        ``LineString`` if the candidates are collinear, and to an empty
+        polygon if they coincide.
+
+        Args:
+            p: between 0 and 1, exclusive. Defaults to 0.95.
+        """
+        if len(self) < 3:
+            _geometry.ellipse_scale(p)  # validate p regardless
+            return None
+        return self._to_wgs84(_geometry.ellipse_geometry(self._projected_xy(), p))
+
+    def ellipse_axes(self, p: float = 0.95) -> Ellipse | None:
+        """The size and orientation of :meth:`ellipse`: an
+        :class:`~errorgeopy.Ellipse` of ``semi_major`` and ``semi_minor``
+        axes in metres and the ``bearing`` of the major axis in degrees
+        clockwise from north (0 to 180). A ``semi_minor`` much smaller than
+        ``semi_major`` means the answers lie along a line. Needs at least
+        three candidates, or else None.
+
+        Args:
+            p: between 0 and 1, exclusive. Defaults to 0.95.
+        """
+        if len(self) < 3:
+            _geometry.ellipse_scale(p)
+            return None
+        return _geometry.covariance_ellipse(self._projected_xy(), p)
+
+    def medoid_radius(self, share: float = 0.75) -> float | None:
+        """The radius in metres of the smallest circle about the
+        :attr:`medoid` that takes in share ``share`` of the candidates (the
+        medoid itself included): with the default, three answers in four.
+        Unlike :attr:`mbc_radius`, which the two furthest-apart answers
+        decide, the answers left outside cannot move it, so one wild answer
+        does not; ``share=1`` gives the furthest answer from the medoid.
+        Needs at least two candidates, or else None.
+
+        Args:
+            share: greater than 0 and at most 1. Defaults to 0.75.
+        """
+        if len(self) < 2:
+            _geometry.share_radius([0.0], share)  # validate share regardless
+            return None
+        return _geometry.share_radius(self.medoid_distances, share)
+
+    def medoid_circle(self, share: float = 0.75) -> Polygon | None:
+        """The circle of :meth:`medoid_radius` about the :attr:`medoid`, as
+        a ``shapely.geometry.Polygon`` in WGS84. An empty polygon when the
+        radius is 0. Needs at least two candidates, or else None.
+
+        Args:
+            share: greater than 0 and at most 1. Defaults to 0.75.
+        """
+        radius = self.medoid_radius(share)
+        if radius is None:
+            return None
+        if radius == 0:
+            return Polygon()
+        projected = self._projected_points()
+        centre = projected[
+            _utils.index_of_nearest(projected, MultiPoint(projected).centroid)
+        ]
+        circle: Polygon = centre.buffer(radius, quad_segs=32)
+        return self._to_wgs84(circle)
 
     # ------------------------------------------------------------------ #
     # Clustering
