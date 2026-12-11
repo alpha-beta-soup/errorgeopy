@@ -460,8 +460,11 @@ queries on the command line or from a CSV file, run them through the pool
 in order, and write text to read, GeoJSON (every candidate as a Feature
 with its query and cluster label), CSV (one row per candidate) or a summary
 (one CSV row per query: candidates, providers, agreement, bounding radius,
-clusters, natural cut distance, medoid). `--first`, `--at-least` and
-`--confident` narrow the candidates as the Python views do.
+clusters, natural cut distance, medoid). `--precision` (exactly),
+`--at-least`, `--at-most` and `--confident` narrow the candidates as the
+Python views do, and `--first` then keeps each provider's best-ranked answer
+that is left: `--first --precision locality` is
+`first_choices(Precision.LOCALITY)`.
 
 ```sh
 errorgeopy geocode "High Street, Lower Hutt"

@@ -5,7 +5,8 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     with its best answer that passes. first_choices(precision) takes each
     provider's best answer of exactly that precision. at_most(precision),
     the counterpart of at_least(). The CLI's --first and the demo's
-    first-choice box now apply after the other filters.
+    first-choice box now apply after the other filters; the CLI gains
+    --precision (exactly) and --at-most.
   - Country and region codes. Components gain country_code (ISO 3166-1
     alpha-2) and region_code (ISO 3166-2), read from the codes each
     provider sends and, with the `countries` extra (pycountry), checked,

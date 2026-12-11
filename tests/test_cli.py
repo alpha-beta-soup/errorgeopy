@@ -182,6 +182,56 @@ def test_views(pool: GeocoderPool) -> None:
     assert list(csv.DictReader(io.StringIO(out)))[0]["candidates"] == "0"
 
 
+def test_precision_flags() -> None:
+    from dataclasses import replace
+
+    from errorgeopy import Geocode, Precision
+    from errorgeopy.cli import _view
+
+    from .conftest import make_candidate
+
+    # Photon ranks Petone railway station above the suburb.
+    rows = [
+        ("Photon", 0, Precision.POINT, "station"),
+        ("Photon", 1, Precision.LOCALITY, "suburb"),
+        ("Nominatim", 0, Precision.LOCALITY, "suburb"),
+        ("ArcGIS", 0, Precision.UNKNOWN, "?"),
+    ]
+    g = Geocode(
+        [
+            replace(make_candidate(a, 0, 0, p, r), precision=level)
+            for p, r, level, a in rows
+        ],
+        query="Petone",
+    )
+
+    def view(**flags: Any) -> Geocode:
+        args = argparse.Namespace(
+            first=False, precision=None, at_least=None, at_most=None, confident=None
+        )
+        vars(args).update(flags)
+        result = _view(g, args)
+        assert isinstance(result, Geocode) and result.query == "Petone"
+        return result
+
+    first = view(first=True, precision=Precision.LOCALITY)
+    assert [(c.provider, c.rank) for c in first] == [("Photon", 1), ("Nominatim", 0)]
+    assert len(view(precision=Precision.LOCALITY)) == 2
+    assert view(precision=Precision.UNKNOWN).addresses == ["?"]
+    assert view(at_most=Precision.LOCALITY).addresses == ["suburb", "suburb"]
+    assert view(first=True, at_most=Precision.LOCALITY).providers == [
+        "Photon",
+        "Nominatim",
+    ]
+
+
+def test_precision_flag_parses(pool: GeocoderPool) -> None:
+    code, _, _ = run(pool, "geocode", "--first", "--precision", "locality", "a")
+    assert code == 0
+    code, _, _ = run(pool, "geocode", "--at-most", "street", "a")
+    assert code == 0
+
+
 # --------------------------------------------------------------------------- #
 # Reverse
 # --------------------------------------------------------------------------- #
@@ -295,7 +345,9 @@ def test_first_applies_after_the_filters() -> None:
             replace(point, precision=Precision.POINT),
         ]
     )
-    args = argparse.Namespace(first=True, at_least=None, confident=None)
+    args = argparse.Namespace(
+        first=True, precision=None, at_least=None, at_most=None, confident=None
+    )
     assert _view(g, args).addresses == ["street"]
     # --first --at-least point: Photon's best point, not nothing.
     args.at_least = Precision.POINT

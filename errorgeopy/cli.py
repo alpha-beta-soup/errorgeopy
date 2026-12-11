@@ -144,15 +144,29 @@ def _parser() -> argparse.ArgumentParser:
             action="store_true",
             help=(
                 "keep only each provider's best-ranked answer that passes "
-                "--at-least and --confident"
+                "the other filters"
             ),
+        )
+        levels = ", ".join(p.name.lower() for p in Precision)
+        sub.add_argument(
+            "--precision",
+            metavar="PRECISION",
+            type=_precision,
+            help="keep only candidates of exactly this precision (with --first, "
+            "each provider's best answer of this precision): " + levels,
         )
         sub.add_argument(
             "--at-least",
             metavar="PRECISION",
             type=_precision,
-            help="keep only candidates located at least this precisely: "
-            + ", ".join(p.name.lower() for p in Precision),
+            help="keep only candidates located at least this precisely",
+        )
+        sub.add_argument(
+            "--at-most",
+            metavar="PRECISION",
+            type=_precision,
+            help="keep only candidates located no more precisely than this; "
+            "unknown precision is dropped",
         )
         sub.add_argument(
             "--confident",
@@ -310,10 +324,18 @@ def _point(text: str) -> GeopyPoint:
 
 
 def _view(result: Any, args: argparse.Namespace) -> Any:
-    """``result`` narrowed by ``--at-least`` and ``--confident``, then by
-    ``--first``: each provider's best-ranked answer that passes the filters."""
+    """``result`` narrowed by ``--precision``, ``--at-least``, ``--at-most``
+    and ``--confident``, then by ``--first``: each provider's best-ranked
+    answer that passes the filters."""
+    if args.precision is not None:
+        result = type(result)(
+            [c for c in result if c.precision is args.precision],
+            query=result.query,
+        )
     if args.at_least is not None:
         result = result.at_least(args.at_least)
+    if args.at_most is not None:
+        result = result.at_most(args.at_most)
     if args.confident is not None:
         result = result.confident(args.confident)
     if args.first:
