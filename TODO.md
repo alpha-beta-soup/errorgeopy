@@ -5,18 +5,20 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-- [ ] **Investigate region levels across providers.** Geocode.earth (Who's
-      On First) gives London as the `region` and England as the
-      `macroregion`; everyone else gives England. London is a region in
-      England's own sense (one of nine), England a constituent country of
-      the UK, and ISO 3166-2:GB has England but no Greater London. Survey
-      other countries with layered regions (Spain, France, Italy) before
-      deciding what `region` should mean.
-- [ ] **libpostal fallback for components.** `Candidate.components` comes
-      from providers' structured responses; parse the address string with
-      libpostal (pypostal) for providers that return only a string, behind an
-      optional extra. Every built-in provider now has a structured mapping,
-      so this helps only providers added with `register_components`.
+- [ ] **Region levels: decide and implement.** Surveyed live on 2026-12-11
+      (GB, ES, FR, IT, BE, IE, NL, JP, CA, US, DE, NZ). Nominatim, OpenCage,
+      HERE, ArcGIS and Photon give the first-level ISO 3166-2 subdivision
+      (England, Catalunya, Auvergne-Rhône-Alpes, Toscana); Geocode.earth
+      gives the level below as `region` (London, Barcelona, Rhône, Firenze)
+      and the first level as `macroregion`, with non-ISO codes at both;
+      Mapbox gives the first level in GB but the province or department in
+      ES, FR, IT, BE and IE. Proposed: `region_code` is always the
+      first-level subdivision (roll codes up through pycountry's parents;
+      look names up at every level, then roll up; try each part of "Cymru /
+      Wales" and pycountry's bracketed alternatives), and read
+      Geocode.earth's `macroregion` as the region. A prototype took region
+      agreement on first choices from 0.75 to 0.88 (London, Cardiff,
+      Barcelona, Lyon), 0.62 to 0.88 (Firenze) and 0.50 to 0.75 (Dublin).
 
 ## Housekeeping
 
@@ -26,6 +28,11 @@ Working list, roughly in priority order. Tick things off as they land; keep
       branch and re-add the GitHub webhook. (On hold.)
 
 ## Not doing
+
+- **libpostal fallback for components.** Every built-in provider has a
+  structured components mapping, so parsing address strings would help
+  only providers added with `register_components`, at the cost of a large
+  native dependency.
 
 - **Async pool.** errorgeopy's uses are mostly offline (batches,
   notebooks, the CLI), and `geocode_many()` already runs providers in
