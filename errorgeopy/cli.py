@@ -51,10 +51,12 @@ across the whole batch (:func:`~errorgeopy.batch_report`), and
 METRICS: dict[str, str] = {
     "agreement": "share of candidates within --distance of the medoid, 0 to 1",
     "contradiction": "share of pairs further apart than their providers allow",
-    "entropy": "cluster entropy, 0 all together to 1 all apart",
+    "entropy": "cluster entropy, 0 all together to 1 all apart; weak for "
+    "triage, as answers metres apart can still fall in separate clusters",
     "radius": "radius of the minimum bounding circle, metres",
     "response": "share of the providers asked that answered, 0 to 1",
     "providers": "how many providers have a candidate in the view",
+    "similarity": "how alike the addresses are, 0 to 1 (reverse only)",
 }
 """The measures ``--flag`` can test, each of the view that is written out
 (after ``--first`` and the precision and confidence filters)."""
@@ -203,7 +205,8 @@ def _parser() -> argparse.ArgumentParser:
             "'agreement<0.6'; quote it, or the shell reads > as redirection. "
             "Repeat for any of several conditions. A measure that is undefined "
             "for a query (agreement of one candidate, say) never meets a "
-            "condition. Metrics: " + ", ".join(METRICS),
+            "condition. Prefer agreement and contradiction to entropy, which "
+            "splits even answers metres apart. Metrics: " + ", ".join(METRICS),
         )
         sub.add_argument(
             "--first",
@@ -341,6 +344,9 @@ def _measure(result: CandidateCollection, metric: str, distance: float) -> float
         return result.mbc_radius
     if metric == "response":
         return result.response_rate
+    if metric == "similarity":
+        # Forward results have no address set to compare, so never flag.
+        return result.similarity() if isinstance(result, ReverseGeocode) else None
     return float(len(result.providers))
 
 

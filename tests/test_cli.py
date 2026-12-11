@@ -610,3 +610,18 @@ def test_report_with_confidence(pool: GeocoderPool) -> None:
 def test_report_reverse(pool: GeocoderPool) -> None:
     code, out, _ = run(pool, "reverse", "-q", "-f", "report", "--", "-41.21,174.906")
     assert code == 0 and out.startswith("1 query, 2 providers\n")
+
+
+def test_flag_similarity_is_reverse_only(pool: GeocoderPool) -> None:
+    def rows(command: str, query: str, condition: str) -> int:
+        argv = [command, "-q", "-f", "summary", "--flag", condition, "--", query]
+        code, out, err = run(pool, *argv)
+        assert code == 0, err
+        return len(list(csv.DictReader(io.StringIO(out))))
+
+    point = "-41.21,174.906"
+    assert rows("reverse", point, "similarity>=0") == 1
+    assert rows("reverse", point, "similarity>1") == 0
+    # A forward result has no address set to compare: never flagged.
+    assert rows("geocode", "a", "similarity>=0") == 0
+    assert rows("geocode", "a", "similarity<2") == 0

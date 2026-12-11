@@ -277,7 +277,8 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     only the queries meeting any of the conditions, measured on the view
     after the other filters: agreement, contradiction, entropy (cluster
     entropy), radius (bounding radius, metres), response (response rate)
-    and providers (how many have a candidate). A measure undefined for a
+    providers (how many have a candidate) and, for reverse geocoding,
+    similarity (how alike the addresses are). A measure undefined for a
     query never meets a condition. --format report prints how each
     provider fared across the batch, with the median distance between
     each pair's first choices, and --format report-csv the same as one row
