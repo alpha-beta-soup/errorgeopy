@@ -56,14 +56,18 @@ class Listing(GeopyGeocoder):  # type: ignore[misc]
         if self.fail:
             raise geopy.exc.GeocoderUnavailable("down")
         found = self._locations()
-        return found[0] if exactly_one else found
+        if exactly_one:
+            return found[0] if found else None
+        return found
 
     def reverse(self, query: Any, *, exactly_one: bool = True, **kwargs: Any) -> Any:
         self.calls.append(("reverse", query, {"exactly_one": exactly_one, **kwargs}))
         if self.fail:
             raise geopy.exc.GeocoderUnavailable("down")
         found = self._locations()
-        return found[0] if exactly_one else found
+        if exactly_one:
+            return found[0] if found else None
+        return found
 
 
 class Limited(Listing):
@@ -173,9 +177,18 @@ def test_failures_are_reported_and_remembered(
     result, errors = demo.geocode("q")
     assert result.providers == ["A", "B"]
     assert len(errors) == 1 and errors[0].startswith("C: GeocoderUnavailable")
+    assert (result.asked, result.no_match, result.failed) == (
+        ["A", "B", "C"],
+        [],
+        ["C"],
+    )
     _, again = demo.geocode("q", counts={"A": 1})
     assert again == errors
     assert len(fakes["C"].calls) == 1, "a failure is not retried on every change"
+    fakes["B"].n = 0
+    result, _ = demo.reverse(-41.2, 174.9)
+    assert result.no_match == ["B"] and result.failed == ["C"]
+    assert result.response_rate == 1 / 3
 
 
 def test_reverse_with_providers(demo: Any, fakes: dict[str, Listing]) -> None:
@@ -194,6 +207,8 @@ def test_geocode_payload_carries_counts(demo: Any, demo_module: ModuleType) -> N
     assert payload["providers"] == ["A", "B"]
     assert len(payload["candidates"]["features"]) == 2 + 5
     assert payload["returned"] == {"A": 10, "B": 5}
+    assert payload["asked"] == payload["answered"] == ["A", "B"]
+    assert payload["no_match"] == payload["failed"] == []
     # the complete-linkage tree over the same candidates, for the dendrogram
     tree = payload["linkage"]
     assert len(tree) == len(payload["candidates"]["features"]) - 1

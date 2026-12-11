@@ -36,7 +36,9 @@ from errorgeopy.reverse import ReverseGeocode
 FORMATS = ("text", "geojson", "csv", "summary")
 """Output formats: ``text`` for reading, ``geojson`` (one FeatureCollection
 of every candidate, with its query as a property), ``csv`` (one row per
-candidate) and ``summary`` (one CSV row per query)."""
+candidate) and ``summary`` (one CSV row per query). ``text`` and
+``summary`` report how many of the providers asked answered, and which
+found no match or failed."""
 
 CANDIDATE_COLUMNS = (
     "query",
@@ -66,6 +68,10 @@ SUMMARY_COLUMNS = (
     "query",
     "candidates",
     "providers",
+    "asked",
+    "answered",
+    "no_match",
+    "failed",
     "agreement",
     "mbc_radius",
     "clusters",
@@ -79,6 +85,10 @@ REVERSE_SUMMARY_COLUMNS = (
     "query",
     "candidates",
     "providers",
+    "asked",
+    "answered",
+    "no_match",
+    "failed",
     "similarity",
     "mbc_radius",
     "nearest_provider",
@@ -364,6 +374,39 @@ def _query_text(result: CandidateCollection) -> str:
     return str(query)
 
 
+def _responses_text(result: CandidateCollection) -> str:
+    """ "3 of 5 providers answered (no match: X; failed: Y)", or nothing
+    when the providers asked are unknown. These are the query's providers,
+    before any filter: a provider whose answers were all filtered out still
+    answered."""
+    asked, answered = result.asked, result.answered
+    if asked is None or answered is None:
+        return ""
+    silent = [
+        f"{what}: {', '.join(names)}"
+        for what, names in (("no match", result.no_match), ("failed", result.failed))
+        if names
+    ]
+    return (
+        f"  {len(answered)} of {len(asked)} provider{'s' if len(asked) != 1 else ''}"
+        " answered" + (f" ({'; '.join(silent)})" if silent else "") + "\n"
+    )
+
+
+def _responses_row(result: CandidateCollection) -> list[Any]:
+    """The ``asked``, ``answered`` (a count), ``no_match`` and ``failed``
+    summary columns, blank when the providers asked are unknown."""
+    answered = result.answered
+    if answered is None:
+        return ["", "", "", ""]
+    return [
+        ";".join(result.asked or []),
+        len(answered),
+        ";".join(result.no_match or []),
+        ";".join(result.failed or []),
+    ]
+
+
 def _round(value: float | None, places: int = 0) -> float | int | str:
     if value is None:
         return ""
@@ -373,6 +416,7 @@ def _round(value: float | None, places: int = 0) -> float | int | str:
 def _text_geocode(result: Geocode, args: argparse.Namespace, out: IO[str]) -> None:
     clusters = result.clusters(epsilon=args.epsilon)
     out.write(f"{_query_text(result)}\n")
+    out.write(_responses_text(result))
     if not len(result):
         out.write("  no candidates\n\n")
         return
@@ -412,6 +456,7 @@ def _text_reverse(
     result: ReverseGeocode, args: argparse.Namespace, out: IO[str]
 ) -> None:
     out.write(f"{_query_text(result)}\n")
+    out.write(_responses_text(result))
     if not len(result):
         out.write("  no candidates\n\n")
         return
@@ -489,6 +534,7 @@ def _summary_geocode(result: Geocode, args: argparse.Namespace) -> list[Any]:
         _query_text(result),
         len(result),
         ";".join(result.providers),
+        *_responses_row(result),
         _round(result.agreement(args.distance), 3) if len(result) else "",
         _round(result.mbc_radius),
         len(result.clusters(epsilon=args.epsilon)) if len(result) else 0,
@@ -508,6 +554,7 @@ def _summary_reverse(result: ReverseGeocode, args: argparse.Namespace) -> list[A
         _query_text(result),
         len(result),
         ";".join(result.providers),
+        *_responses_row(result),
         _round(result.similarity(), 3),
         _round(result.mbc_radius),
         "" if nearest is None else nearest.provider,

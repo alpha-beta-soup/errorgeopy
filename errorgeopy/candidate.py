@@ -288,15 +288,93 @@ def coerce_candidates(candidates: CandidatesLike) -> list[Candidate]:
     return result
 
 
+def _names(names: Iterable[str], what: str) -> tuple[str, ...]:
+    if isinstance(names, str):
+        raise TypeError(f"{what} must be a list of provider names, not a string")
+    result = tuple(names)
+    if not all(isinstance(n, str) and n for n in result):
+        raise TypeError(f"{what} must hold non-empty provider names")
+    if len(set(result)) != len(result):
+        raise ValueError(f"{what} names a provider twice: {list(result)}")
+    return result
+
+
+def _responses(
+    candidates: Sequence[Candidate],
+    asked: Iterable[str] | None,
+    no_match: Iterable[str] | None,
+    failed: Iterable[str] | None,
+) -> tuple[tuple[str, ...] | None, tuple[str, ...], tuple[str, ...]]:
+    """Checks ``asked``, ``no_match`` and ``failed`` against each other and
+    the candidates, and fills in ``no_match`` when it is not given: the
+    providers asked that neither produced a candidate nor failed."""
+    if asked is None:
+        if no_match is not None or failed is not None:
+            raise ValueError("no_match and failed need asked")
+        return None, (), ()
+    asked_ = _names(asked, "asked")
+    failed_ = () if failed is None else _names(failed, "failed")
+    answering = {c.provider for c in candidates}
+    if no_match is None:
+        no_match_ = tuple(p for p in asked_ if p not in answering and p not in failed_)
+    else:
+        no_match_ = _names(no_match, "no_match")
+    for what, names in (("no_match", no_match_), ("failed", failed_)):
+        stray = [p for p in names if p not in asked_]
+        if stray:
+            raise ValueError(f"{what} names providers not asked: {stray}")
+    both = set(no_match_) & set(failed_)
+    if both:
+        raise ValueError(f"providers both without a match and failed: {sorted(both)}")
+    unasked = sorted(answering - set(asked_))
+    if unasked:
+        raise ValueError(f"candidates from providers not asked: {unasked}")
+    silent = sorted(answering & {*no_match_, *failed_})
+    if silent:
+        raise ValueError(
+            f"candidates from providers listed as no match or failed: {silent}"
+        )
+    # Keep pool order, whatever order no_match and failed were given in.
+    return (
+        asked_,
+        tuple(p for p in asked_ if p in no_match_),
+        tuple(p for p in asked_ if p in failed_),
+    )
+
+
 class CandidateCollection:
     """An ordered collection of :class:`Candidate` objects: the answers of
     several providers to one query. Iterating yields candidates. The base of
     :class:`~errorgeopy.Geocode` and :class:`~errorgeopy.ReverseGeocode`.
+
+    Args:
+        candidates: the candidates, a single one, or None for none.
+        query: what was asked (see :attr:`query`).
+        asked: the names of the providers the query was sent to, in pool
+            order, or None (the default) when unknown.
+        no_match: those of ``asked`` that answered with nothing. When not
+            given, the providers asked with no candidate here that are not
+            in ``failed``.
+        failed: those of ``asked`` that raised an error and were skipped.
+
+    :class:`~errorgeopy.GeocoderPool` fills in ``asked``, ``no_match`` and
+    ``failed``; see :attr:`asked` for how views treat them.
     """
 
-    def __init__(self, candidates: CandidatesLike = None, query: Any = None) -> None:
+    def __init__(
+        self,
+        candidates: CandidatesLike = None,
+        query: Any = None,
+        *,
+        asked: Iterable[str] | None = None,
+        no_match: Iterable[str] | None = None,
+        failed: Iterable[str] | None = None,
+    ) -> None:
         self._candidates: list[Candidate] = coerce_candidates(candidates)
         self._query = query
+        self._asked, self._no_match, self._failed = _responses(
+            self._candidates, asked, no_match, failed
+        )
         self._cache: dict[str, Any] = {}
 
     def __str__(self) -> str:
@@ -333,8 +411,17 @@ class CandidateCollection:
 
     def _new(self: C, candidates: Iterable[Candidate]) -> C:
         """A collection of the same type holding ``candidates``, for the
-        same query."""
-        return type(self)(candidates, query=self._query)
+        same query, with the same record of which providers were asked,
+        found no match and failed."""
+        if self._asked is None:
+            return type(self)(candidates, query=self._query)
+        return type(self)(
+            candidates,
+            query=self._query,
+            asked=self._asked,
+            no_match=self._no_match,
+            failed=self._failed,
+        )
 
     # ------------------------------------------------------------------ #
     # Members
@@ -367,8 +454,70 @@ class CandidateCollection:
     @property
     def providers(self) -> list[str]:
         """The distinct providers that produced the candidates, in first-seen
-        order. For a cluster, these are the providers that agree."""
+        order. For a cluster, these are the providers that agree. This
+        follows the view: after ``at_least(Precision.STREET)`` it lists
+        only the providers with a candidate that passed, whereas
+        :attr:`answered` lists every provider that answered the query."""
         return list(dict.fromkeys(c.provider for c in self._candidates))
+
+    # Which providers were asked, and how each responded. These are facts
+    # about the query as it was sent, so every view carries them unchanged.
+
+    @property
+    def asked(self) -> list[str] | None:
+        """The providers the query was sent to, in pool order, as set by
+        :class:`~errorgeopy.GeocoderPool`; None when unknown (a collection
+        built by hand without ``asked``).
+
+        Like :attr:`answered`, :attr:`no_match`, :attr:`failed` and
+        :attr:`response_rate`, this describes the query as sent, not the
+        candidates held: views (:meth:`by_provider`, :meth:`first_choices`,
+        :meth:`at_least`, :meth:`confident`, a cluster's members, and the
+        rest) keep it unchanged. A provider whose answers were all filtered
+        out of a view is still among :attr:`answered`, not :attr:`no_match`;
+        compare :attr:`providers`, which follows the view, with
+        :attr:`asked` to see how many providers a view still represents."""
+        return None if self._asked is None else list(self._asked)
+
+    @property
+    def answered(self) -> list[str] | None:
+        """The providers asked that returned at least one candidate, in pool
+        order; None when :attr:`asked` is unknown. The same for every view
+        (see :attr:`asked`)."""
+        if self._asked is None:
+            return None
+        silent = {*self._no_match, *self._failed}
+        return [p for p in self._asked if p not in silent]
+
+    @property
+    def no_match(self) -> list[str] | None:
+        """The providers asked that answered with nothing: no match, a
+        cached no match, or a method the service does not implement. None
+        when :attr:`asked` is unknown. The same for every view (see
+        :attr:`asked`)."""
+        return None if self._asked is None else list(self._no_match)
+
+    @property
+    def failed(self) -> list[str] | None:
+        """The providers asked that raised a service error (timeout, quota,
+        unavailable, authentication) and were skipped, as
+        :class:`~errorgeopy.GeocoderPool` does unless ``skip_errors`` is
+        False. None when :attr:`asked` is unknown. The same for every view
+        (see :attr:`asked`)."""
+        return None if self._asked is None else list(self._failed)
+
+    @property
+    def response_rate(self) -> float | None:
+        """The share of the providers asked that returned at least one
+        candidate, from 0 to 1: ``len(answered) / len(asked)``. None when
+        :attr:`asked` is unknown or empty. A perfect :meth:`agreement` with a
+        response rate of 0.2 is one provider agreeing with itself. The same
+        for every view (see :attr:`asked`)."""
+        if not self._asked:
+            return None
+        answered = self.answered
+        assert answered is not None
+        return len(answered) / len(self._asked)
 
     def by_provider(self: C, provider: str) -> C:
         """The candidates produced by one provider, as a collection of the
@@ -499,10 +648,30 @@ class CandidateCollection:
         before ``query``: the columns of :meth:`to_geodataframe`."""
         return [*PROPERTY_COLUMNS, *extra, *self._query_property()]
 
+    def _response_members(self) -> dict[str, list[str]]:
+        """:attr:`asked`, :attr:`answered`, :attr:`no_match` and
+        :attr:`failed` as GeoJSON foreign members, or nothing when
+        :attr:`asked` is unknown."""
+        if self._asked is None:
+            return {}
+        return {
+            "asked": list(self._asked),
+            "answered": self.answered or [],
+            "no_match": list(self._no_match),
+            "failed": list(self._failed),
+        }
+
     @property
     def __geo_interface__(self) -> dict[str, Any]:
-        """A GeoJSON FeatureCollection of the candidates."""
-        return {"type": "FeatureCollection", "features": self.features()}
+        """A GeoJSON FeatureCollection of the candidates. When :attr:`asked`
+        is known, the collection also carries ``asked``, ``answered``,
+        ``no_match`` and ``failed`` as top-level members (foreign members,
+        in RFC 7946's terms)."""
+        return {
+            "type": "FeatureCollection",
+            "features": self.features(),
+            **self._response_members(),
+        }
 
     def to_geojson(self, **kwargs: Any) -> str:
         """The candidates as a GeoJSON FeatureCollection string. Keyword

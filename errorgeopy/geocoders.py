@@ -523,7 +523,8 @@ class GeocoderPool:
                 ``config``. If neither is given, :func:`default_geocoders` is
                 used.
             skip_errors: whether a failing service is skipped with a warning
-                (default) or raises.
+                (default) or raises. A skipped provider is listed in the
+                result's :attr:`~errorgeopy.CandidateCollection.failed`.
             cache: a :class:`~errorgeopy.Cache`, or the path of a SQLite
                 file to keep one in (created if missing), in which
                 providers' answers are stored so that repeated queries send
@@ -690,10 +691,11 @@ class GeocoderPool:
 
     def _candidates(
         self, g: Geocoder, method: str, query: Any, extra_kwargs: Mapping[str, Any]
-    ) -> list[Candidate]:
+    ) -> list[Candidate] | None:
         """One provider's answers to one query, as candidates: from the
         cache if possible, otherwise from the service (and into the cache,
-        unless the service failed)."""
+        unless the service failed). An empty list is no match (cached or
+        not); None is a failure that was skipped."""
         kwargs = {**getattr(g, f"{method}_kwargs"), **extra_kwargs}
         policy = g.cache_policy["policy"]
         key = None
@@ -704,7 +706,7 @@ class GeocoderPool:
                 return self._wrap(g, cached)
         results = g.call(method, query, kwargs, self._skip_errors)
         if results is None:
-            return []
+            return None
         if key is not None and self._cache is not None:
             self._cache.put(key, results, point_only=policy == "point")
         return self._wrap(g, results)
@@ -716,40 +718,74 @@ class GeocoderPool:
             for rank, loc in enumerate(results)
         ]
 
+    @staticmethod
+    def _assemble(
+        factory: Callable[..., R],
+        query: Any,
+        geocoders: Iterable[Geocoder],
+        outcomes: Iterable[list[Candidate] | None],
+    ) -> R:
+        """A result from each provider's outcome, in provider order: its
+        candidates, an empty list for no match, or None for a failure that
+        was skipped."""
+        asked: list[str] = []
+        failed: list[str] = []
+        no_match: list[str] = []
+        candidates: list[Candidate] = []
+        for g, outcome in zip(geocoders, outcomes):
+            asked.append(g.name)
+            if outcome is None:
+                failed.append(g.name)
+            elif not outcome:
+                no_match.append(g.name)
+            else:
+                candidates.extend(outcome)
+        return factory(
+            candidates, query=query, asked=asked, no_match=no_match, failed=failed
+        )
+
     def _pool_query(
-        self, query: Any, method: str, extra_kwargs: Mapping[str, Any]
-    ) -> list[Candidate]:
+        self,
+        query: Any,
+        method: str,
+        extra_kwargs: Mapping[str, Any],
+        factory: Callable[..., R],
+    ) -> R:
         """Runs ``method`` for ``query`` in parallel against all configured
-        geocoders, returning the flattened list of candidates in provider
-        order."""
+        geocoders, returning a result of the candidates in provider order,
+        with which providers were asked, found no match and failed."""
         geocoders = self.geocoders
         if not geocoders:
-            return []
+            return factory(query=query, asked=[])
         with ThreadPoolExecutor(max_workers=len(geocoders)) as pool:
-            results = list(
+            outcomes = list(
                 pool.map(
                     lambda g: self._candidates(g, method, query, extra_kwargs),
                     geocoders,
                 )
             )
-        return [item for sublist in results for item in sublist]
+        return self._assemble(factory, query, geocoders, outcomes)
 
     def geocode(self, query: str, **kwargs: Any) -> Geocode:
         """Forward geocoding: given a string address, return candidate point
         locations from every configured provider, with ways to interrogate the
-        spatial error in the result.
+        spatial error in the result. The result also records which providers
+        were asked, which found no match and which failed
+        (:attr:`~errorgeopy.CandidateCollection.asked`, ``no_match``,
+        ``failed`` and ``response_rate``).
 
         Args:
             query: Address you want to find the location of.
             **kwargs: passed to every provider's ``geocode`` method, on top
                 of any configured for that provider.
         """
-        return Geocode(self._pool_query(query, "geocode", kwargs), query=query)
+        return self._pool_query(query, "geocode", kwargs, Geocode)
 
     def reverse(self, query: Any, **kwargs: Any) -> ReverseGeocode:
         """Reverse geocoding: given a point location, return candidate string
         addresses from every configured provider, with ways to interrogate the
-        uncertainty in the result.
+        uncertainty in the result. The result records which providers were
+        asked and how each responded, as :meth:`geocode` does.
 
         Args:
             query: ``geopy.point.Point``, iterable of (lat, lon), or string as
@@ -758,7 +794,7 @@ class GeocoderPool:
             **kwargs: passed to every provider's ``reverse`` method, on top
                 of any configured for that provider.
         """
-        return ReverseGeocode(self._pool_query(query, "reverse", kwargs), query=query)
+        return self._pool_query(query, "reverse", kwargs, ReverseGeocode)
 
     def geocode_many(self, queries: Iterable[str], **kwargs: Any) -> Iterator[Geocode]:
         """Forward geocodes many addresses, yielding one :class:`Geocode`
@@ -818,7 +854,7 @@ class GeocoderPool:
         geocoders = self.geocoders
         if not geocoders or not unique:
             for query in queries:
-                yield factory(query=query)
+                yield factory(query=query, asked=[])
             return
 
         done = threading.Event()
@@ -864,7 +900,7 @@ class GeocoderPool:
         for t in threads:
             t.start()
         try:
-            pending: dict[int, dict[int, list[Candidate]]] = {}
+            pending: dict[int, dict[int, list[Candidate] | None]] = {}
             results: dict[int, R] = {}
             next_query = 0
             for u in index_of:
@@ -876,10 +912,12 @@ class GeocoderPool:
                             raise payload
                         pending.setdefault(i, {})[provider] = payload
                     by_provider = pending.pop(next_query)
-                    candidates = [
-                        c for p in range(len(geocoders)) for c in by_provider[p]
-                    ]
-                    results[next_query] = factory(candidates, query=unique[next_query])
+                    results[next_query] = self._assemble(
+                        factory,
+                        unique[next_query],
+                        geocoders,
+                        (by_provider[p] for p in range(len(geocoders))),
+                    )
                     next_query += 1
                     with progress:
                         yielded = next_query

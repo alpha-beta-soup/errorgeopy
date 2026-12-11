@@ -321,6 +321,42 @@ def test_failing_provider_warns_or_fails() -> None:
     assert code == 1 and "GeocoderServiceError" in err
 
 
+def test_silent_providers_are_reported() -> None:
+    bad = Fake([], error=geopy.exc.GeocoderServiceError("down"))
+    good = Fake([located("10 High Street, Lower Hutt", -41.21, 174.906)])
+    empty = Fake([])
+    pool = GeocoderPool(
+        geocoders=[
+            Geocoder.from_instance(good, MANY, name="Good"),
+            Geocoder.from_instance(empty, MANY, name="Empty"),
+            Geocoder.from_instance(bad, MANY, name="Bad"),
+        ]
+    )
+    for command, query in (("geocode", "a"), ("reverse", "-41.21,174.906")):
+        _, out, _ = run(pool, command, "-q", "--", query)
+        assert "  1 of 3 providers answered (no match: Empty; failed: Bad)\n" in out
+        _, out, _ = run(pool, command, "-q", "-f", "summary", "--", query)
+        (row,) = csv.DictReader(io.StringIO(out))
+        assert row["asked"] == "Good;Empty;Bad"
+        assert row["answered"] == "1"
+        assert row["no_match"] == "Empty" and row["failed"] == "Bad"
+        assert row["providers"] == "Good"
+    # a filter that leaves nothing: Good still answered the query
+    _, out, _ = run(pool, "geocode", "-q", "--at-least", "street", "a")
+    assert "1 of 3 providers answered" in out and "no candidates" in out
+    _, out, _ = run(pool, "geocode", "-q", "-f", "summary", "--at-least", "street", "a")
+    (row,) = csv.DictReader(io.StringIO(out))
+    assert row["providers"] == "" and row["answered"] == "1"
+
+
+def test_all_providers_answering(pool: GeocoderPool) -> None:
+    _, out, _ = run(pool, "geocode", "a")
+    assert "  2 of 2 providers answered\n" in out
+    _, out, _ = run(pool, "reverse", "-f", "summary", "--", "-41.21,174.906")
+    (row,) = csv.DictReader(io.StringIO(out))
+    assert (row["answered"], row["no_match"], row["failed"]) == ("2", "", "")
+
+
 def test_formats_are_documented() -> None:
     assert FORMATS == ("text", "geojson", "csv", "summary")
 

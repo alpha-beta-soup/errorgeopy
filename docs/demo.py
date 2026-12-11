@@ -204,7 +204,7 @@ class Demo:
             if counts is None or name not in counts or c.rank < counts[name]
         ]
         errors = [error for _, error in found.values() if error]
-        return Geocode(candidates, query=query), errors
+        return Geocode(candidates, query=query, **_responses(found)), errors
 
     def reverse(
         self, lat: float, lon: float, providers: Sequence[str] | None = None
@@ -214,7 +214,8 @@ class Demo:
         found = self.answers("reverse", [lat, lon], providers)
         candidates = [c for cands, _ in found.values() for c in cands]
         errors = [error for _, error in found.values() if error]
-        return ReverseGeocode(candidates, query=(lat, lon)), errors
+        result = ReverseGeocode(candidates, query=(lat, lon), **_responses(found))
+        return result, errors
 
     def returned(self, method: str, query: Any) -> dict[str, int]:
         """How many candidates each provider asked so far returned."""
@@ -225,6 +226,29 @@ class Demo:
                 for (m, name, k), (cands, _) in self._answers.items()
                 if m == method and k == key
             }
+
+
+def _responses(found: Mapping[str, Answers]) -> dict[str, list[str]]:
+    """Which of the providers asked found no match and which failed, as the
+    pool records them on its results (``asked``, ``no_match``, ``failed``).
+    The demo asks each provider through a pool of its own and puts the
+    answers together itself, so it fills these in the same way."""
+    return {
+        "asked": list(found),
+        "no_match": [
+            name for name, (cands, error) in found.items() if not cands and not error
+        ],
+        "failed": [name for name, (_, error) in found.items() if error],
+    }
+
+
+def _responses_payload(result: Geocode | ReverseGeocode) -> Payload:
+    return {
+        "asked": result.asked,
+        "answered": result.answered,
+        "no_match": result.no_match,
+        "failed": result.failed,
+    }
 
 
 def _takes_limit(g: Geocoder) -> bool:
@@ -274,6 +298,7 @@ def geocode_payload(
         "agreed": result.agreed_components,
         "components": result.component_agreement(),
         "providers": result.providers,
+        **_responses_payload(result),
         "candidates": {"type": "FeatureCollection", "features": features},
         "agreement": result.agreement(distance),
         "clusters": len(clusters),
@@ -332,6 +357,7 @@ def reverse_payload(
     return {
         "query": [lat, lon],
         "providers": result.providers,
+        **_responses_payload(result),
         "candidates": {"type": "FeatureCollection", "features": features},
         "distinct": len(result.dedupe(threshold)),
         "agreed": result.agreed_components,

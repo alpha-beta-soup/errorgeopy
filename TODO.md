@@ -7,7 +7,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 
-- [ ] Silent providers: record which providers were asked, returned no match, or failed (and a response rate) on `Geocode`/`ReverseGeocode`, through views, GeoJSON and the CLI summary. Today a query only one of five providers answered can score perfect agreement.
 - [ ] Batch report: per provider across many results, its no-match rate, typical distance from the medoid, how often it is the odd one out, its precision mix. With a CLI triage filter (`--worse-than contradiction>0.3`) that writes only the queries needing a person.
 - [ ] ArcGIS reverse reports the point asked about as its answer's position (0 m displacement at most points), so `displacements` and `nearest` say nothing about it. Check whether its raw response holds the matched address's own location.
 - [ ] Shapes across the 180° meridian: distances are right, but WGS84 hulls and circles are not split there.
@@ -37,6 +36,7 @@ Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 
 ## Done
 
+- [x] Silent providers: `asked`, `answered`, `no_match`, `failed` and `response_rate` on results, kept by views (facts of the query; `providers` follows the view), in GeoJSON as FeatureCollection members, and in the CLI text and summary.
 - [x] Subregion: the level below the region, kept as `subregion` and
       `subregion_code` (properties on candidates and collections), not
       compared.
