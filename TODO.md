@@ -5,10 +5,6 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Next up
 
-- [ ] **Normalise country and region components.** Providers name them
-      differently ("United States", "United States of America", "US";
-      "Wellington Region", "Wellington", "WGN"), so component agreement
-      undercounts. Compare by ISO codes where the raw response carries them.
 - [ ] **libpostal fallback for components.** `Candidate.components` comes
       from providers' structured responses; parse the address string with
       libpostal (pypostal) for providers that return only a string, behind an
@@ -24,6 +20,9 @@ Working list, roughly in priority order. Tick things off as they land; keep
 
 ## Done
 
+- [x] Country and region codes: `country_code` and `region_code`
+      components, agreement by code, pycountry behind the `countries` extra
+      (`errorgeopy.iso`).
 - [x] Unitless measures: `contradiction()` (with `claimed_radii`,
       `displacement_ratios`, `TYPICAL_RADII`) and `cluster_entropy()`;
       separation, elongation and outlier ratios documented as recipes.

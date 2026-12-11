@@ -903,8 +903,70 @@ def test_recorded(
     assert confidence_of(service, raw) == (
         None if confidence is None else pytest.approx(confidence)
     )
-    found = {k: v for k, v in components_of(service, raw).items() if v is not None}
+    found = {
+        k: v
+        for k, v in components_of(service, raw).items()
+        if v is not None and k not in CODES
+    }
     assert found == components
+
+
+CODES = ("region_code", "country_code")
+
+# ISO codes resolved for each recorded response (with pycountry), from the
+# codes the provider sent or, where the trimmed response kept none, from the
+# region and country names.
+RECORDED_CODES: dict[str, tuple[str, str]] = {
+    "GeocodeEarth: NZ address": ("NZ-AUK", "NZ"),
+    "GeocodeEarth: NZ street": ("NZ-WGN", "NZ"),
+    "GeocodeEarth: NZ suburb": ("NZ-WGN", "NZ"),
+    "GeocodeEarth: NZ region": ("NZ-WGN", "NZ"),
+    "GeocodeEarth: US address": ("US-DC", "US"),
+    "GeocodeEarth: US neighbourhood, fallback": ("US-VA", "US"),
+    "GeocodeEarth: US venue": ("US-WA", "US"),
+    "GeocodeEarth: NZ reverse": ("NZ-WGN", "NZ"),
+    "OpenCage: NZ building": ("NZ-AUK", "NZ"),
+    "OpenCage: NZ shop": ("NZ-AUK", "NZ"),
+    "OpenCage: NZ road": ("NZ-WGN", "NZ"),
+    "OpenCage: NZ neighbourhood": ("NZ-WGN", "NZ"),
+    "OpenCage: NZ state": ("NZ-WGN", "NZ"),
+    "OpenCage: US postcode": ("US-DC", "US"),
+    "OpenCage: US county": ("US-VA", "US"),
+    "OpenCage: NZ reverse": ("NZ-WGN", "NZ"),
+    "HereV7: NZ house number": ("NZ-AUK", "NZ"),
+    "HereV7: NZ street": ("NZ-WGN", "NZ"),
+    "HereV7: NZ locality": ("NZ-WGN", "NZ"),
+    "HereV7: US place": ("US-WA", "US"),
+    "HereV7: NZ reverse, unscored": ("NZ-WGN", "NZ"),
+    "MapBox: NZ rooftop": ("NZ-AUK", "NZ"),
+    "MapBox: NZ interpolated": ("NZ-AUK", "NZ"),
+    "MapBox: NZ street": ("NZ-WGN", "NZ"),
+    "MapBox: NZ locality": ("NZ-WGN", "NZ"),
+    "MapBox: NZ region": ("NZ-WGN", "NZ"),
+    "MapBox: NZ place": ("NZ-WGN", "NZ"),
+    "MapBox: NZ postcode": ("NZ-WGN", "NZ"),
+    "MapBox: US rooftop": ("US-DC", "US"),
+    "Geocodio: NZ rooftop": ("NZ-WGN", "NZ"),
+    "Geocodio: NZ place": ("NZ-WGN", "NZ"),
+    "Geocodio: US rooftop": ("US-DC", "US"),
+    "Geocodio: US street centre": ("US-DC", "US"),
+    "Geocodio: US place, weak match": ("US-NH", "US"),
+}
+
+
+@pytest.mark.parametrize(
+    ("service", "raw", "codes"),
+    [
+        pytest.param(s, r, RECORDED_CODES[f"{s}: {label}"], id=f"{s}: {label}")
+        for s, label, r, _p, _c, _k in RECORDED
+    ],
+)
+def test_recorded_codes(
+    service: str, raw: dict[str, Any], codes: tuple[str, str]
+) -> None:
+    pytest.importorskip("pycountry")
+    found = components_of(service, raw)
+    assert (found["region_code"], found["country_code"]) == codes
 
 
 def test_every_keyed_provider_is_recorded() -> None:

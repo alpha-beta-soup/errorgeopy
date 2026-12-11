@@ -61,6 +61,14 @@ errorgeopy.bbox
     :undoc-members:
     :show-inheritance:
 
+errorgeopy.iso
+--------------
+
+.. automodule:: errorgeopy.iso
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 errorgeopy.precision
 --------------------
 

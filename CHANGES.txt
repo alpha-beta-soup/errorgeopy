@@ -1,4 +1,13 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+  - Country and region codes. Components gain country_code (ISO 3166-1
+    alpha-2) and region_code (ISO 3166-2), read from the codes each
+    provider sends and, with the `countries` extra (pycountry), checked,
+    converted from three-letter and short forms, and looked up from names
+    where none was sent (errorgeopy.iso). component_agreement() and
+    agreed_components compare country and region by code, so
+    "Deutschland" and "Germany" agree. ArcGIS is asked for Country and
+    RegionAbbr, and its place-name answers no longer lose their region and
+    country.
   - Unitless measures of disagreement. contradiction(): the share of pairs
     of answers further apart than their providers' claimed radii (from
     bounding boxes, else TYPICAL_RADII by precision) allow;

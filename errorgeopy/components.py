@@ -13,6 +13,11 @@ registered mapping, or a response without the expected structure, yields
 every component as None. Use :func:`register_components` to add or replace a
 mapping.
 
+A mapping returns ``country_code`` and ``region_code`` as the provider sends
+them (``"deu"``, ``"BY"``, ``"NZ-WGN"``); :func:`components_of` resolves them
+to ISO 3166 codes with :mod:`errorgeopy.iso`, which may also look them up from
+the ``country`` and ``region`` names.
+
 .. moduleauthor Richard Law <richard.m.law@gmail.com>
 """
 
@@ -20,6 +25,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, Callable
+
+from errorgeopy import iso
 
 COMPONENTS: tuple[str, ...] = (
     "house_number",
@@ -29,10 +36,15 @@ COMPONENTS: tuple[str, ...] = (
     "region",
     "postcode",
     "country",
+    "region_code",
+    "country_code",
 )
-"""The component keys, in order from most to least specific. ``locality`` is
-the suburb, district or neighbourhood within a city; ``region`` is the state,
-province or region within a country."""
+"""The component keys: the parts of the address in order from most to least
+specific, then codes for the region and country. ``locality`` is the suburb,
+district or neighbourhood within a city; ``region`` is the state, province or
+region within a country. ``region_code`` is ISO 3166-2 (``"DE-BY"``) and
+``country_code`` ISO 3166-1 alpha-2 (``"DE"``), resolved by
+:mod:`errorgeopy.iso` from the codes or names the provider sent."""
 
 Components = dict[str, "str | None"]
 ComponentsFunction = Callable[[Mapping[str, Any]], Mapping[str, Any]]
@@ -79,7 +91,21 @@ def components_of(service: str, raw: Any) -> Components:
     func = _REGISTRY.get(service)
     if func is None or not isinstance(raw, Mapping):
         return empty_components()
-    return normalise(func(raw))
+    return resolve_codes(normalise(func(raw)))
+
+
+def resolve_codes(components: Components) -> Components:
+    """``components`` with ``country_code`` and ``region_code`` resolved to
+    ISO 3166 codes (see :mod:`errorgeopy.iso`), from the codes given or,
+    with pycountry installed, from the ``country`` and ``region`` names;
+    None where neither resolves."""
+    result = dict(components)
+    country = iso.country_code(result.get("country_code"), result.get("country"))
+    result["country_code"] = country
+    result["region_code"] = iso.region_code(
+        result.get("region_code"), result.get("region"), country
+    )
+    return result
 
 
 def registered_services() -> list[str]:
@@ -139,6 +165,8 @@ def nominatim(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "region": _first(address, "state", "region", "province"),
         "postcode": _first(address, "postcode"),
         "country": _first(address, "country"),
+        "region_code": _first(address, "ISO3166-2-lvl4"),
+        "country_code": _first(address, "country_code"),
     }
 
 
@@ -161,6 +189,7 @@ def photon(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "region": _first(props, "state"),
         "postcode": _first(props, "postcode"),
         "country": _first(props, "country"),
+        "country_code": _first(props, "countrycode"),
     }
 
 
@@ -170,7 +199,9 @@ def arcgis(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     ``address`` mapping or the top level for reverse geocoding, where geopy
     flattens the response."""
     for source in (raw.get("attributes"), raw.get("address"), raw):
-        if isinstance(source, Mapping) and _first(source, "City", "Postal", "StName"):
+        if isinstance(source, Mapping) and _first(
+            source, "City", "Postal", "StName", "Region", "CntryName", "Country"
+        ):
             break
     else:
         source = raw
@@ -197,8 +228,15 @@ def arcgis(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "region": _first(source, "Region"),
         "postcode": _first(source, "Postal"),
         "country": _first(source, "CntryName"),
+        "region_code": _first(source, "RegionAbbr"),
+        "country_code": _first(source, "Country", "CountryCode"),
     }
 
+
+_GOOGLE_CODES = {
+    "administrative_area_level_1": "region_code",
+    "country": "country_code",
+}
 
 _GOOGLE_TYPES = {
     "street_number": "house_number",
@@ -216,7 +254,8 @@ _GOOGLE_TYPES = {
 
 def googlev3(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     """Google: the typed ``address_components`` list; the first component
-    of each type wins."""
+    of each type wins. Codes are the ``short_name`` of the country and of
+    the first-level administrative area."""
     found: dict[str, Any] = {}
     components = raw.get("address_components")
     if isinstance(components, list):
@@ -227,6 +266,9 @@ def googlev3(raw: Mapping[str, Any]) -> Mapping[str, Any]:
                 key = _GOOGLE_TYPES.get(str(kind))
                 if key and key not in found:
                     found[key] = component.get("long_name")
+                code = _GOOGLE_CODES.get(str(kind))
+                if code and code not in found:
+                    found[code] = component.get("short_name")
     return found
 
 
@@ -272,12 +314,17 @@ def pelias(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "region": _first(props, "region"),
         "postcode": _first(props, "postalcode"),
         "country": _first(props, "country"),
+        "region_code": _first(props, "region_a"),
+        "country_code": _first(props, "country_code", "country_a"),
     }
 
 
 def opencage(raw: Mapping[str, Any]) -> Mapping[str, Any]:
-    """OpenCage: the ``components`` dictionary, with OSM-like keys."""
+    """OpenCage: the ``components`` dictionary, with OSM-like keys. Its
+    ``ISO_3166-2`` list runs from the largest subdivision down, so the first
+    is the region."""
     comps = raw.get("components")
+    subdivisions = _first(comps, "ISO_3166-2")
     return {
         "house_number": _first(comps, "house_number"),
         "street": _first(comps, "road", "pedestrian", "footway", "path"),
@@ -286,6 +333,12 @@ def opencage(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "region": _first(comps, "state", "region", "province"),
         "postcode": _first(comps, "postcode"),
         "country": _first(comps, "country"),
+        "region_code": (
+            subdivisions[0]
+            if isinstance(subdivisions, list) and subdivisions
+            else _first(comps, "state_code")
+        ),
+        "country_code": _first(comps, "ISO_3166-1_alpha-2", "country_code"),
     }
 
 
@@ -300,8 +353,12 @@ def here(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "region": _first(address, "state", "county"),
         "postcode": _first(address, "postalCode"),
         "country": _first(address, "countryName"),
+        "region_code": _first(address, "stateCode"),
+        "country_code": _first(address, "countryCode"),
     }
 
+
+_MAPBOX_CODES = {"region": "region_code", "country": "country_code"}
 
 _MAPBOX_TYPES = {
     "neighborhood": "locality",
@@ -315,7 +372,9 @@ _MAPBOX_TYPES = {
 
 def mapbox(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     """Mapbox (v5): the feature's own ``address`` and ``text`` for an
-    address result, then its ``context`` list for the larger areas."""
+    address result, then its ``context`` list for the larger areas. Codes
+    are the ``short_code`` of the region and the country, the feature's own
+    when it is one."""
     found: dict[str, Any] = {}
     place_type = raw.get("place_type")
     kinds = [str(k) for k in place_type] if isinstance(place_type, list) else []
@@ -324,6 +383,8 @@ def mapbox(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         found["street"] = raw.get("text")
     elif kinds and kinds[0] in _MAPBOX_TYPES:
         found[_MAPBOX_TYPES[kinds[0]]] = raw.get("text")
+        if kinds[0] in _MAPBOX_CODES:
+            found[_MAPBOX_CODES[kinds[0]]] = _get(raw, "properties", "short_code")
     context = raw.get("context")
     if isinstance(context, list):
         for item in context:
@@ -333,6 +394,9 @@ def mapbox(raw: Mapping[str, Any]) -> Mapping[str, Any]:
             key = _MAPBOX_TYPES.get(kind)
             if key and key not in found:
                 found[key] = item.get("text")
+            code = _MAPBOX_CODES.get(kind)
+            if code and code not in found:
+                found[code] = item.get("short_code")
     return found
 
 
@@ -351,6 +415,8 @@ def geocodio(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         "region": _first(comps, "state"),
         "postcode": _first(comps, "zip"),
         "country": _first(comps, "country"),
+        "region_code": _first(comps, "state"),
+        "country_code": _first(comps, "country"),
     }
 
 

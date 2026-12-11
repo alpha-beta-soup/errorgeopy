@@ -44,6 +44,7 @@ Requires Python 3.9 or later.
 pip install errorgeopy
 pip install "errorgeopy[geopandas]"   # adds to_geodataframe()
 pip install "errorgeopy[map]"         # adds explore(), a folium map
+pip install "errorgeopy[countries]"   # adds pycountry, for country and region codes
 ```
 
 ## Demo
@@ -304,6 +305,41 @@ address. Geocodio sends none, and Photon and ArcGIS none for reverse
 results. Candidates without a box take no part, so `bbox_coverage(k)`
 counts boxes, not answers. `register_bbox(name, func)` adds your own
 mapping.
+
+### Countries and regions
+
+Providers name the same country and region differently, in different
+languages: for "Marienplatz, München", four of seven say "Deutschland" and
+"Bayern", the rest "Germany" and "Bavaria". Most also send an ISO 3166 code,
+so each answer carries `country_code` (ISO 3166-1 alpha-2) and `region_code`
+(ISO 3166-2) beside the names, and agreement on the country and region is
+counted by code:
+
+```python
+result = pool.geocode("Marienplatz, München").first_choices()
+
+[c.components["country"] for c in result]  # ["Deutschland", ..., "Germany", ...]
+[c.components["country_code"] for c in result]  # ["DE", "DE", ..., "DE"]
+[c.components["region_code"] for c in result]  # ["DE-BY", "DE-BY", ..., "DE-BY"]
+
+result.component_agreement()["region"]  # 1.0; by name alone, 4/7 = 0.57
+result.agreed_components  # {"region": "Bayern", "country": "Deutschland",
+#                            "region_code": "DE-BY", "country_code": "DE"}
+```
+
+Providers send codes in several forms ("de", "DEU", "BY", "DE-BY"). With
+the `countries` extra, [pycountry](https://pypi.org/project/pycountry/)
+turns them into one form, drops codes that are not ISO (Geocode.earth sends
+"WG" for Wellington, which is "NZ-WGN"), and looks up names where no code
+was sent (Photon sends no region code: "Bayern" becomes "DE-BY"). pycountry
+knows each country's English name and each region's name in ISO's list,
+usually the local one, so "Bavaria" alone is not found. Without the extra,
+only codes already in final form are kept.
+
+An answer without a code still agrees with a code when it uses the same name
+as an answer that has that code, as Photon's "Bayern" does with Nominatim's
+"Bayern" (`DE-BY`). Codes settle naming, not real differences:
+Geocode.earth's region for 10 Downing Street is London, not England.
 
 ### Agreement
 

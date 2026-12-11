@@ -47,6 +47,7 @@ PHOTON_HOUSE = {
         "city": "Lower Hutt",
         "state": "Wellington",
         "country": "New Zealand / Aotearoa",
+        "countrycode": "NZ",
         "postcode": "5012",
     }
 }
@@ -59,6 +60,7 @@ PHOTON_DISTRICT = {
         "city": "Lower Hutt",
         "state": "Wellington",
         "country": "New Zealand / Aotearoa",
+        "countrycode": "NZ",
     }
 }
 ARCGIS_FORWARD = {
@@ -73,8 +75,10 @@ ARCGIS_FORWARD = {
         "District": "Petone",
         "City": "Lower Hutt",
         "Region": "Wellington",
+        "RegionAbbr": "",
         "Postal": "5012",
         "CntryName": "New Zealand",
+        "Country": "NZL",
     },
 }
 ARCGIS_REVERSE = {  # geopy flattens reverse responses to the top level
@@ -94,8 +98,16 @@ GOOGLE = {
         {"long_name": "Aurora Street", "types": ["route"]},
         {"long_name": "Petone", "types": ["sublocality_level_1", "sublocality"]},
         {"long_name": "Lower Hutt", "types": ["locality", "political"]},
-        {"long_name": "Wellington", "types": ["administrative_area_level_1"]},
-        {"long_name": "New Zealand", "types": ["country", "political"]},
+        {
+            "long_name": "Wellington",
+            "short_name": "Wellington",
+            "types": ["administrative_area_level_1"],
+        },
+        {
+            "long_name": "New Zealand",
+            "short_name": "NZ",
+            "types": ["country", "political"],
+        },
         {"long_name": "5012", "types": ["postal_code"]},
     ]
 }
@@ -106,8 +118,10 @@ PELIAS = {
         "neighbourhood": "Petone",
         "locality": "Lower Hutt",
         "region": "Wellington",
+        "region_a": "WG",  # as Geocode.earth sends it; not ISO 3166-2
         "postalcode": "5012",
         "country": "New Zealand",
+        "country_a": "NZL",
     }
 }
 OPENCAGE = {
@@ -117,8 +131,11 @@ OPENCAGE = {
         "suburb": "Petone",
         "city": "Lower Hutt",
         "state": "Wellington",
+        "state_code": "WGN",
         "postcode": "5012",
         "country": "New Zealand",
+        "ISO_3166-1_alpha-2": "NZ",
+        "ISO_3166-2": ["NZ-WGN"],
     }
 }
 HERE = {
@@ -130,6 +147,7 @@ HERE = {
         "state": "Wellington",
         "postalCode": "5012",
         "countryName": "New Zealand",
+        "countryCode": "NZL",
     }
 }
 MAPBOX = {
@@ -140,8 +158,8 @@ MAPBOX = {
         {"id": "neighborhood.1", "text": "Petone"},
         {"id": "postcode.2", "text": "5012"},
         {"id": "place.3", "text": "Lower Hutt"},
-        {"id": "region.4", "text": "Wellington"},
-        {"id": "country.5", "text": "New Zealand"},
+        {"id": "region.4", "text": "Wellington", "short_code": "NZ-WGN"},
+        {"id": "country.5", "text": "New Zealand", "short_code": "nz"},
     ],
 }
 GEOCODIO = {
@@ -164,6 +182,8 @@ FULL = {
     "region": "Wellington",
     "postcode": "5012",
     "country": "New Zealand",
+    "region_code": "NZ-WGN",
+    "country_code": "NZ",
 }
 
 
@@ -191,6 +211,9 @@ FULL = {
                 "region": "Wellington",
                 "postcode": "6011",
                 "country": "New Zealand / Aotearoa",
+                # No code sent, and pycountry does not know this name.
+                "region_code": None,
+                "country_code": None,
             },
         ),
         (
@@ -214,6 +237,8 @@ FULL = {
                 "region": "Wellington",
                 "postcode": None,
                 "country": "New Zealand / Aotearoa",
+                "region_code": "NZ-WGN",
+                "country_code": "NZ",
             },
         ),
         ("ArcGIS", ARCGIS_FORWARD, FULL),

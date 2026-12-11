@@ -287,10 +287,14 @@ function note(container, text, kind = "") {
   $(container).appendChild(div);
 }
 
+// Country and region are already compared by ISO code, so the codes
+// themselves are not shown again.
+const shown = ([k]) => !k.endsWith("_code");
+
 function componentsRow(components, agreed) {
-  const parts = Object.entries(components).filter(([, v]) => v != null)
+  const parts = Object.entries(components).filter(shown).filter(([, v]) => v != null)
     .map(([k, v]) => `<span class="badge" title="share of answers agreeing on the ${k.replace("_", " ")}">${k.replace("_", " ")} ${Math.round(v * 100)}%</span>`);
-  const shared = Object.entries(agreed || {}).map(([k, v]) => `<span class="badge" title="${k.replace("_", " ")}">${v}</span>`);
+  const shared = Object.entries(agreed || {}).filter(shown).map(([k, v]) => `<span class="badge" title="${k.replace("_", " ")}">${v}</span>`);
   return (shared.length ? `<p class="hint">Every answer agrees on: ${shared.join(" ")}</p>` : "")
     + (parts.length ? `<p class="hint">Agreement by address part: ${parts.join(" ")}</p>` : "");
 }

@@ -91,8 +91,10 @@ _ARCGIS_FIELDS = (
     "Nbrhd",
     "City",
     "Region",
+    "RegionAbbr",
     "Postal",
     "CntryName",
+    "Country",
 )
 
 PROVIDER_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {

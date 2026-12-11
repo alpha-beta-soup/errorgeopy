@@ -18,7 +18,7 @@ in WGS84 longitude/latitude.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar, Union
 
@@ -1027,7 +1027,11 @@ class CandidateCollection:
         """How much the candidates agree on each part of the address: for
         each component, the share of candidates whose value matches the most
         common one (compared as normalised tokens, so ``2A`` and ``2a``
-        agree), counting a missing value as disagreement. None for a
+        agree), counting a missing value as disagreement. The ``country``
+        and ``region`` of a candidate that has an ISO code (``country_code``,
+        ``region_code``) are compared by code, so "Deutschland" and
+        "Germany" agree; one without a code joins the code of the candidates
+        that use the same name, if they all have one code. None for a
         component no candidate reports, and for everything when there are
         fewer than two candidates.
 
@@ -1038,12 +1042,11 @@ class CandidateCollection:
         result: dict[str, float | None] = dict.fromkeys(COMPONENTS)
         if n < 2:
             return result
-        for key, values in self.components.items():
-            counts: dict[str, int] = {}
-            for value in values:
+        for key in COMPONENTS:
+            counts: dict[tuple[str, str], int] = {}
+            for value in _comparables(self._candidates, key):
                 if value is not None:
-                    norm = " ".join(_utils.tokens(value))
-                    counts[norm] = counts.get(norm, 0) + 1
+                    counts[value] = counts.get(value, 0) + 1
             if counts:
                 result[key] = max(counts.values()) / n
         return result
@@ -1054,7 +1057,9 @@ class CandidateCollection:
         same value (compared as normalised tokens), with the value as the
         first candidate wrote it: what the providers agree the place is.
         Unlike a comparison of whole address strings, a shared word in
-        different parts (every answer on some "Road") never counts. Empty
+        different parts (every answer on some "Road") never counts. Country
+        and region are compared by ISO code where a candidate has one, as
+        in :meth:`component_agreement`. Empty
         if there are fewer than two candidates.
 
             >>> result.agreed_components  # doctest: +SKIP
@@ -1063,11 +1068,51 @@ class CandidateCollection:
         if len(self._candidates) < 2:
             return {}
         agreed: dict[str, str] = {}
-        for key, values in self.components.items():
-            first = values[0]
+        for key in COMPONENTS:
+            first = self._candidates[0].components[key]
             if first is None:
                 continue
-            norms = {None if v is None else " ".join(_utils.tokens(v)) for v in values}
-            if len(norms) == 1:
+            values = set(_comparables(self._candidates, key))
+            if len(values) == 1:
                 agreed[key] = first
         return agreed
+
+
+_CODED = {"country": "country_code", "region": "region_code"}
+"""Components compared by their ISO code where a candidate has one."""
+
+
+def _comparables(
+    candidates: Sequence[Candidate], key: str
+) -> list[tuple[str, str] | None]:
+    """The value of component ``key`` for each candidate, as compared across
+    them: normalised tokens of the name, or for a country or region the ISO
+    code where the candidate has one. A candidate with a name but no code
+    takes the code of the candidates that use the same name, if they all
+    have one code, so that a code missing from one provider (or unresolved
+    without pycountry) does not count as disagreement. None if missing."""
+
+    def name(c: Candidate) -> str | None:
+        value = c.components.get(key)
+        return None if value is None else " ".join(_utils.tokens(value))
+
+    code_key = _CODED.get(key)
+    codes_by_name: dict[str, set[str]] = {}
+    if code_key is not None:
+        for c in candidates:
+            code, n = c.components.get(code_key), name(c)
+            if code is not None and n is not None:
+                codes_by_name.setdefault(n, set()).add(code)
+    result: list[tuple[str, str] | None] = []
+    for c in candidates:
+        code = None if code_key is None else c.components.get(code_key)
+        n = name(c)
+        if code is None and n is not None and len(codes_by_name.get(n, ())) == 1:
+            code = next(iter(codes_by_name[n]))
+        if code is not None:
+            result.append(("code", code))
+        elif n is not None:
+            result.append(("name", n))
+        else:
+            result.append(None)
+    return result
