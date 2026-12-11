@@ -297,6 +297,10 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
   - docs/demo.py: an interactive local web demo (standard library server,
     Leaflet map) of forward and reverse geocoding across providers, with
     the same shapes, the clustering tree, and filters as in Python.
+  - docs/slides.py: a live slide deck about the library, served by the
+    demo's server, in which every example slide runs a default query (or
+    point, or batch with its batch_report and generated conclusions) that
+    the viewer can change.
 
 v1.0.1, 2017-04-11 -- Bug fixes; expanded test coverage.
 v1.0.0, 2016-10-30 -- Packaging.

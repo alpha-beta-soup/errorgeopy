@@ -371,76 +371,100 @@ def reverse_payload(
     }
 
 
+Static = tuple[bytes, str]
+"""A response body and its content type."""
+
+
+class JSONHandler(BaseHTTPRequestHandler):
+    """Answers GET requests through :meth:`route`, sending a payload as
+    JSON, static content as it is, and errors as JSON: 404 when the route
+    returns None, 400 for a missing or malformed parameter (``KeyError``,
+    ``ValueError``), 500 for anything else (shown on the page). Logs API
+    requests only."""
+
+    def route(self, path: str, params: dict[str, str]) -> Payload | Static | None:
+        """The response to a GET of ``path`` with query ``params`` (the
+        last value of each)."""
+        raise NotImplementedError
+
+    def do_GET(self) -> None:  # noqa: N802 (http.server's name)
+        url = urlparse(self.path)
+        params = {k: v[-1] for k, v in parse_qs(url.query).items()}
+        try:
+            response = self.route(url.path, params)
+            if response is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            elif isinstance(response, tuple):
+                self._send(HTTPStatus.OK, *response)
+            else:
+                self._send_json(HTTPStatus.OK, response)
+        except (KeyError, ValueError) as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"bad request: {exc}"})
+        except Exception as exc:  # noqa: BLE001 (shown on the page)
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"error": f"{type(exc).__name__}: {exc}"},
+            )
+
+    def _send_json(self, status: HTTPStatus, payload: Payload) -> None:
+        self._send(status, json.dumps(payload).encode(), "application/json")
+
+    def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        if "/api/" in self.path:
+            super().log_message(format, *args)
+
+
+def providers_param(params: Mapping[str, str]) -> list[str] | None:
+    """The ``providers`` parameter, a comma-separated list of names, or
+    None (all providers) when it is absent."""
+    if "providers" not in params:
+        return None
+    return [p for p in params["providers"].split(",") if p]
+
+
+def api(demo: Demo, path: str, params: Mapping[str, str]) -> Payload | None:
+    """The demo's JSON API: ``/api/providers``, ``/api/geocode`` and
+    ``/api/reverse``; None for any other path."""
+    providers = providers_param(params)
+    if path == "/api/providers":
+        return {"providers": demo.provider_info(), "max": MAX_RESULTS}
+    if path == "/api/geocode":
+        return geocode_payload(
+            demo,
+            params["q"],
+            float(params.get("distance", 1000)),
+            float(params.get("epsilon", 1000)),
+            params.get("first", "0") == "1",
+            float(params["min_confidence"]) if "min_confidence" in params else None,
+            params.get("method", "dbscan"),
+            providers,
+            _counts(params.get("counts")),
+        )
+    if path == "/api/reverse":
+        return reverse_payload(
+            demo,
+            float(params["lat"]),
+            float(params["lon"]),
+            float(params.get("distance", 50)),
+            float(params.get("threshold", 95)),
+            providers,
+        )
+    return None
+
+
 def make_handler(demo: Demo) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802 (http.server's name)
-            url = urlparse(self.path)
-            params = {k: v[-1] for k, v in parse_qs(url.query).items()}
-            try:
-                providers = (
-                    [p for p in params["providers"].split(",") if p]
-                    if "providers" in params
-                    else None
-                )
-                if url.path == "/":
-                    self._send(HTTPStatus.OK, PAGE.read_bytes(), "text/html")
-                elif url.path == "/api/providers":
-                    self._send_json(
-                        HTTPStatus.OK,
-                        {"providers": demo.provider_info(), "max": MAX_RESULTS},
-                    )
-                elif url.path == "/api/geocode":
-                    payload = geocode_payload(
-                        demo,
-                        params["q"],
-                        float(params.get("distance", 1000)),
-                        float(params.get("epsilon", 1000)),
-                        params.get("first", "0") == "1",
-                        (
-                            float(params["min_confidence"])
-                            if "min_confidence" in params
-                            else None
-                        ),
-                        params.get("method", "dbscan"),
-                        providers,
-                        _counts(params.get("counts")),
-                    )
-                    self._send_json(HTTPStatus.OK, payload)
-                elif url.path == "/api/reverse":
-                    payload = reverse_payload(
-                        demo,
-                        float(params["lat"]),
-                        float(params["lon"]),
-                        float(params.get("distance", 50)),
-                        float(params.get("threshold", 95)),
-                        providers,
-                    )
-                    self._send_json(HTTPStatus.OK, payload)
-                else:
-                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
-            except (KeyError, ValueError) as exc:
-                self._send_json(
-                    HTTPStatus.BAD_REQUEST, {"error": f"bad request: {exc}"}
-                )
-            except Exception as exc:  # noqa: BLE001 (shown on the page)
-                self._send_json(
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                    {"error": f"{type(exc).__name__}: {exc}"},
-                )
-
-        def _send_json(self, status: HTTPStatus, payload: Payload) -> None:
-            self._send(status, json.dumps(payload).encode(), "application/json")
-
-        def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", f"{content_type}; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format: str, *args: Any) -> None:
-            if "/api/" in self.path:
-                super().log_message(format, *args)
+    class Handler(JSONHandler):
+        def route(self, path: str, params: dict[str, str]) -> Payload | Static | None:
+            if path == "/":
+                return PAGE.read_bytes(), "text/html"
+            return api(demo, path, params)
 
     return Handler
 
