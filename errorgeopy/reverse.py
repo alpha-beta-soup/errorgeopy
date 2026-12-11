@@ -79,25 +79,35 @@ class ReverseGeocode(CandidateCollection):
         may be empty if no provider could match an address.
     """
 
-    def dedupe(self, threshold: float = 95) -> ReverseGeocode:
+    def dedupe(
+        self, threshold: float = 95, scorer: Scorer = fuzz.token_sort_ratio
+    ) -> ReverseGeocode:
         """Produces a fuzzily de-duplicated version of the candidates.
 
         For each address, every other address that scores at least
-        ``threshold`` (by ``rapidfuzz.fuzz.token_set_ratio``) is treated as a
-        duplicate, and the longest member of each such group is kept. This
-        method does not modify the collection.
+        ``threshold`` (by ``scorer``, ``token_sort_ratio`` by default) is
+        treated as a duplicate, and the longest member of each such group is
+        kept. This method does not modify the collection.
+
+        ``token_sort_ratio`` merges wordings that differ only in word order,
+        case and punctuation. ``token_set_ratio`` would also merge an
+        address into any longer one containing all its words ("2A Tory
+        Street, Petone" into "2A Tory Street, Petone, Lower Hutt 5012"),
+        hiding differences in how much detail providers give; pass it as
+        ``scorer`` if that is what you want.
 
         Args:
             threshold: the score (0-100) at or above which two addresses are
                 considered duplicates. Defaults to 95, which is deliberately
                 strict: "250 Main Street" and "150 Main Street" have a small
                 edit distance but may be physically far apart.
+            scorer: a rapidfuzz scorer returning 0-100.
 
         Returns:
             A new :class:`ReverseGeocode` of the surviving candidates, in
             their original order.
         """
-        keep = _utils.fuzzy_dedupe(self.addresses, threshold)
+        keep = _utils.fuzzy_dedupe(self.addresses, threshold, scorer)
         return self._new(self._candidates[i] for i in keep)
 
     def common_tokens(self) -> list[str]:

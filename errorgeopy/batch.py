@@ -21,6 +21,8 @@ on each result's :meth:`~errorgeopy.CandidateCollection.first_choices`.
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -28,6 +30,7 @@ import numpy as np
 
 from errorgeopy.candidate import CandidateCollection
 from errorgeopy.precision import Precision
+from errorgeopy.reverse import ReverseGeocode
 
 COMPARABLE = 3
 """The fewest providers' first choices a result needs before a provider's
@@ -304,3 +307,107 @@ def _percentile(values: list[float], q: float) -> float:
 
 def _rate(count: int, total: int) -> float | None:
     return count / total if total else None
+
+
+# --------------------------------------------------------------------------- #
+# Triage conditions
+# --------------------------------------------------------------------------- #
+
+METRICS: dict[str, str] = {
+    "agreement": "share of candidates within --distance of the medoid, 0 to 1",
+    "contradiction": "share of pairs further apart than their providers allow",
+    "entropy": "cluster entropy, 0 all together to 1 all apart; weak for "
+    "triage, as answers metres apart can still fall in separate clusters",
+    "radius": "radius of the minimum bounding circle, metres",
+    "response": "share of the providers asked that answered, 0 to 1",
+    "providers": "how many providers have a candidate in the view",
+    "similarity": "how alike the addresses are, 0 to 1 (reverse only)",
+}
+"""The measures a :class:`Condition` can test (and so ``--flag`` on the
+command line), with a description of each."""
+
+_CONDITION = re.compile(r"^\s*([A-Za-z_]+)\s*(<=|>=|<|>)\s*(\S+)\s*$")
+
+
+@dataclass(frozen=True)
+class Condition:
+    """A triage condition: a metric (one of :data:`METRICS`), a comparison
+    and a value, such as ``contradiction>0.3``. The command line's
+    ``--flag`` takes these; :meth:`parse` reads one from text and
+    :meth:`met` tests a result.
+
+        >>> Condition.parse("agreement < 0.6")
+        Condition(metric='agreement', operator='<', value=0.6)
+    """
+
+    metric: str
+    operator: str
+    value: float
+
+    def __str__(self) -> str:
+        return f"{self.metric}{self.operator}{self.value:g}"
+
+    @classmethod
+    def parse(cls, text: str) -> Condition:
+        """Reads ``METRIC<VALUE`` or ``METRIC>VALUE`` (also ``<=``,
+        ``>=``), case and spaces ignored. Raises ValueError, with a message
+        saying what is wrong, for anything else, an unknown metric or a
+        value that is not a finite number."""
+        return _parse(text)
+
+    def met(self, result: CandidateCollection, distance: float) -> bool:
+        """Whether ``result`` meets the condition; never when the metric is
+        undefined for it."""
+        measured = _measure(result, self.metric, distance)
+        if measured is None:
+            return False
+        if self.operator == "<":
+            return measured < self.value
+        if self.operator == "<=":
+            return measured <= self.value
+        if self.operator == ">":
+            return measured > self.value
+        return measured >= self.value
+
+
+def _measure(result: CandidateCollection, metric: str, distance: float) -> float | None:
+    if metric == "agreement":
+        return result.agreement(distance)
+    if metric == "contradiction":
+        return result.contradiction()
+    if metric == "entropy":
+        return result.cluster_entropy()
+    if metric == "radius":
+        return result.mbc_radius
+    if metric == "response":
+        return result.response_rate
+    if metric == "similarity":
+        # Forward results have no address set to compare, so never flag.
+        return result.similarity() if isinstance(result, ReverseGeocode) else None
+    return float(len(result.providers))
+
+
+def _parse(text: str) -> Condition:
+    match = _CONDITION.match(text)
+    metrics = ", ".join(METRICS)
+    if match is None:
+        hint = (
+            "; quote the condition, as the shell reads < and > as redirection"
+            if text.strip().lower() in METRICS
+            else ""
+        )
+        raise ValueError(
+            f"{text!r} is not METRIC<VALUE or METRIC>VALUE (also <=, >=), "
+            f"such as 'contradiction>0.3'{hint}"
+        )
+    metric, operator, number = match.groups()
+    metric = metric.lower()
+    if metric not in METRICS:
+        raise ValueError(f"{metric!r} is not a metric; choose from {metrics}")
+    try:
+        value = float(number)
+    except ValueError:
+        raise ValueError(f"{number!r} in {text!r} is not a number") from None
+    if not math.isfinite(value):
+        raise ValueError(f"{number!r} in {text!r} is not finite")
+    return Condition(metric, operator, value)

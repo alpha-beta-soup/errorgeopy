@@ -70,7 +70,7 @@ Reverse geocoding:
 result = pool.reverse((-41.2296258, 174.8828724))  # 2A Tory Street, Petone
 
 result.addresses  # every provider's answer
-result.dedupe(threshold=95)  # fuzzily de-duplicated
+result.dedupe(threshold=95)  # fuzzily de-duplicated: wordings differing only in order, case or punctuation
 result.extract("Tory Street, Petone")  # best (Candidate, score) pairs, 0 to 100
 result.consensus  # the Candidate whose wording is most like all the others
 result.similarities  # how alike each answer is to the consensus, 0 to 1
@@ -583,7 +583,7 @@ The same from the shell. `errorgeopy geocode` and `errorgeopy reverse` take quer
 
 `--precision` (exactly), `--at-least`, `--at-most` and `--confident` narrow the candidates as the Python views do, and `--first` then keeps each provider's best-ranked answer that is left: `--first --precision locality` is `first_choices(Precision.LOCALITY)`. `--distance` sets the agreement distance and `--epsilon` the DBSCAN neighbourhood, both in metres and 1000 by default.
 
-`--flag` writes only the queries that need a person. Each condition is a metric, `<`, `>`, `<=` or `>=`, and a number, measured on what is written out (after `--first` and the other filters): `agreement` (at `--distance`), `contradiction`, `entropy` (`cluster_entropy()`; weak for triage, since answers metres apart can still fall in separate clusters), `radius` (`mbc_radius`, metres), `response` (`response_rate`), `providers` (how many have a candidate) and, for reverse geocoding, `similarity` (how alike the addresses are, 0 to 1; never met by forward results). Repeat it to flag queries meeting any of the conditions. Quote each condition, since the shell reads `<` and `>` as redirection. A measure that is undefined for a query, such as the agreement of a single answer, never meets a condition, on either side; flag those with `providers<2` or `response<0.5`.
+`--flag` writes only the queries that need a person. Each condition is a metric, `<`, `>`, `<=` or `>=`, and a number, measured on what is written out (after `--first` and the other filters): `agreement` (at `--distance`), `contradiction`, `entropy` (`cluster_entropy()`; weak for triage, since answers metres apart can still fall in separate clusters), `radius` (`mbc_radius`, metres), `response` (`response_rate`), `providers` (how many have a candidate) and, for reverse geocoding, `similarity` (how alike the addresses are, 0 to 1; never met by forward results). Repeat it to flag queries meeting any of the conditions. Quote each condition, since the shell reads `<` and `>` as redirection. A measure that is undefined for a query, such as the agreement of a single answer, never meets a condition, on either side; flag those with `providers<2` or `response<0.5`. In Python, `Condition.parse("agreement<0.6")` reads the same conditions and `.met(result, distance)` tests one.
 
 `--format report` prints a table of how each provider fared across the batch (from `batch_report()`, after the filters and `--flag`), and the median distance between each pair of providers' first choices; `--format report-csv` writes the providers' rows as CSV.
 

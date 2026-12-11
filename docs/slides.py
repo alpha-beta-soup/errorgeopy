@@ -60,7 +60,7 @@ from errorgeopy import (  # noqa: E402
     ProviderReport,
     batch_report,
 )
-from errorgeopy.cli import Condition, _condition  # noqa: E402
+from errorgeopy.batch import Condition  # noqa: E402
 
 STATIC: dict[str, tuple[str, str]] = {
     "/": ("slides.html", "text/html"),
@@ -445,10 +445,7 @@ def parse_flags(text: str) -> list[Condition]:
     conditions = []
     for part in text.split(","):
         if part.strip():
-            try:
-                conditions.append(_condition(part.strip()))
-            except argparse.ArgumentTypeError as exc:
-                raise ValueError(str(exc)) from None
+            conditions.append(Condition.parse(part.strip()))
     return conditions
 
 

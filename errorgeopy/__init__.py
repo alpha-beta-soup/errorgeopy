@@ -10,7 +10,9 @@ __version__ = "2.0.0"
 
 from errorgeopy._geometry import Ellipse  # noqa: E402
 from errorgeopy.batch import (  # noqa: E402
+    METRICS,
     BatchReport,
+    Condition,
     ProviderPair,
     ProviderReport,
     batch_report,
@@ -48,8 +50,10 @@ from errorgeopy.precision import (  # noqa: E402
 from errorgeopy.reverse import ReverseGeocode  # noqa: E402
 
 __all__ = [
+    "METRICS",
     "__version__",
     "BatchReport",
+    "Condition",
     "BBox",
     "bbox_of",
     "Cache",

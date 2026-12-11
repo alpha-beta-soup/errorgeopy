@@ -197,7 +197,10 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     sharing one word ("Street") with the expectation the same 85.5;
     its limit counts distinct addresses, as documented, and a processor
     argument replaces (or, with None, skips) the lower-casing and
-    punctuation stripping.
+    punctuation stripping. dedupe() scores with token_sort_ratio, not
+    token_set_ratio, and takes a scorer: token_set_ratio merged any
+    address into a longer one containing all its words, hiding how much
+    detail each provider gives.
   - longest_common_substring() is replaced by common_tokens(): the words
     every address contains after lower-casing and dropping punctuation, so
     providers' formatting differences no longer cut the common part short.
@@ -281,7 +284,9 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     entropy), radius (bounding radius, metres), response (response rate)
     providers (how many have a candidate) and, for reverse geocoding,
     similarity (how alike the addresses are). A measure undefined for a
-    query never meets a condition. --format report prints how each
+    query never meets a condition. The same conditions are available in
+    Python as errorgeopy.Condition (Condition.parse(text), .met(result,
+    distance)), with METRICS listing the measures. --format report prints how each
     provider fared across the batch, with the median distance between
     each pair's first choices, and --format report-csv the same as one row
     per provider.

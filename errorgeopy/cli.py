@@ -21,18 +21,21 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import math
-import re
 import sys
 import warnings
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
 from typing import IO, Any, Callable, TypeVar
 
 from geopy.point import Point as GeopyPoint
 
 from errorgeopy import __version__
-from errorgeopy.batch import BatchReport, ProviderReport, batch_report
+from errorgeopy.batch import (
+    METRICS,
+    BatchReport,
+    Condition,
+    ProviderReport,
+    batch_report,
+)
 from errorgeopy.candidate import Candidate, CandidateCollection
 from errorgeopy.geocode import Geocode
 from errorgeopy.geocoders import ConfigError, GeocoderPool
@@ -48,20 +51,6 @@ found no match or failed. ``report`` is a table of how each provider fared
 across the whole batch (:func:`~errorgeopy.batch_report`), and
 ``report-csv`` the same as one CSV row per provider."""
 
-METRICS: dict[str, str] = {
-    "agreement": "share of candidates within --distance of the medoid, 0 to 1",
-    "contradiction": "share of pairs further apart than their providers allow",
-    "entropy": "cluster entropy, 0 all together to 1 all apart; weak for "
-    "triage, as answers metres apart can still fall in separate clusters",
-    "radius": "radius of the minimum bounding circle, metres",
-    "response": "share of the providers asked that answered, 0 to 1",
-    "providers": "how many providers have a candidate in the view",
-    "similarity": "how alike the addresses are, 0 to 1 (reverse only)",
-}
-"""The measures ``--flag`` can test, each of the view that is written out
-(after ``--first`` and the precision and confidence filters)."""
-
-_CONDITION = re.compile(r"^\s*([A-Za-z_]+)\s*(<=|>=|<|>)\s*(\S+)\s*$")
 
 CANDIDATE_COLUMNS = (
     "query",
@@ -307,77 +296,11 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-@dataclass(frozen=True)
-class Condition:
-    """One ``--flag`` condition: a metric, a comparison and a value."""
-
-    metric: str
-    operator: str
-    value: float
-
-    def __str__(self) -> str:
-        return f"{self.metric}{self.operator}{self.value:g}"
-
-    def met(self, result: CandidateCollection, distance: float) -> bool:
-        """Whether ``result`` meets the condition; never when the metric is
-        undefined for it."""
-        measured = _measure(result, self.metric, distance)
-        if measured is None:
-            return False
-        if self.operator == "<":
-            return measured < self.value
-        if self.operator == "<=":
-            return measured <= self.value
-        if self.operator == ">":
-            return measured > self.value
-        return measured >= self.value
-
-
-def _measure(result: CandidateCollection, metric: str, distance: float) -> float | None:
-    if metric == "agreement":
-        return result.agreement(distance)
-    if metric == "contradiction":
-        return result.contradiction()
-    if metric == "entropy":
-        return result.cluster_entropy()
-    if metric == "radius":
-        return result.mbc_radius
-    if metric == "response":
-        return result.response_rate
-    if metric == "similarity":
-        # Forward results have no address set to compare, so never flag.
-        return result.similarity() if isinstance(result, ReverseGeocode) else None
-    return float(len(result.providers))
-
-
 def _condition(text: str) -> Condition:
-    match = _CONDITION.match(text)
-    metrics = ", ".join(METRICS)
-    if match is None:
-        hint = (
-            "; quote the condition, as the shell reads < and > as redirection"
-            if text.strip().lower() in METRICS
-            else ""
-        )
-        raise argparse.ArgumentTypeError(
-            f"{text!r} is not METRIC<VALUE or METRIC>VALUE (also <=, >=), "
-            f"such as 'contradiction>0.3'{hint}"
-        )
-    metric, operator, number = match.groups()
-    metric = metric.lower()
-    if metric not in METRICS:
-        raise argparse.ArgumentTypeError(
-            f"{metric!r} is not a metric; choose from {metrics}"
-        )
     try:
-        value = float(number)
-    except ValueError:
-        raise argparse.ArgumentTypeError(
-            f"{number!r} in {text!r} is not a number"
-        ) from None
-    if not math.isfinite(value):
-        raise argparse.ArgumentTypeError(f"{number!r} in {text!r} is not finite")
-    return Condition(metric, operator, value)
+        return Condition.parse(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def _precision(name: str) -> Precision:

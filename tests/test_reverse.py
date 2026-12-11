@@ -49,9 +49,19 @@ def test_dedupe_threshold(petone):
 def test_dedupe_keeps_longest_of_group():
     a = make_candidate("10 Aurora Street, Petone", -41.23, 174.88, "A")
     b = make_candidate("10 Aurora Street, Petone, Lower Hutt", -41.23, 174.88, "B")
-    deduped = ReverseGeocode([a, b]).dedupe(threshold=90)
+    deduped = ReverseGeocode([a, b]).dedupe(threshold=90, scorer=fuzz.token_set_ratio)
     assert deduped.candidates == [b]
     assert deduped.providers == ["B"]
+
+
+def test_dedupe_keeps_wordings_with_more_detail():
+    """By default only order, case and punctuation are forgiven: a shorter
+    address contained in a longer one is a different wording, kept."""
+    a = make_candidate("10 Aurora Street, Petone", -41.23, 174.88, "A")
+    b = make_candidate("10 Aurora Street, Petone, Lower Hutt", -41.23, 174.88, "B")
+    c = make_candidate("Petone; 10 aurora street", -41.23, 174.88, "C")
+    deduped = ReverseGeocode([a, b, c]).dedupe()
+    assert deduped.providers == ["A", "B"]
 
 
 def test_common_tokens(petone):

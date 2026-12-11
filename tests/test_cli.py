@@ -539,12 +539,21 @@ def test_flag_errors(
 
 
 def test_condition_parsing() -> None:
-    from errorgeopy.cli import Condition, _condition
+    from errorgeopy import Condition
 
-    assert _condition("contradiction>0.3") == Condition("contradiction", ">", 0.3)
-    assert _condition(" agreement <= 0.5 ") == Condition("agreement", "<=", 0.5)
-    assert _condition("radius>=1e4") == Condition("radius", ">=", 10000.0)
-    assert str(_condition("radius>=1e4")) == "radius>=10000"
+    parse = Condition.parse
+    assert parse("contradiction>0.3") == Condition("contradiction", ">", 0.3)
+    assert parse(" agreement <= 0.5 ") == Condition("agreement", "<=", 0.5)
+    assert parse("radius>=1e4") == Condition("radius", ">=", 10000.0)
+    assert str(parse("radius>=1e4")) == "radius>=10000"
+    for bad, message in (
+        ("agreement", "quote the condition"),
+        ("colour<3", "is not a metric"),
+        ("radius<far", "is not a number"),
+        ("radius<inf", "is not finite"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            parse(bad)
 
 
 def test_report_text() -> None:

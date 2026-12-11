@@ -335,16 +335,19 @@ def common_tokens(strings: Sequence[str]) -> list[str]:
     return result
 
 
-def fuzzy_dedupe(strings: Sequence[str], threshold: float = 95) -> list[int]:
+def fuzzy_dedupe(
+    strings: Sequence[str],
+    threshold: float = 95,
+    scorer: Callable[..., float] = fuzz.token_sort_ratio,
+) -> list[int]:
     """Fuzzily de-duplicates a sequence of strings, returning the indices into
     ``strings`` of the survivors, in their original order.
 
-    Mirrors the behaviour of the old ``fuzzywuzzy.process.dedupe``: for each
-    string, every other string scoring at least ``threshold`` (by
-    ``token_set_ratio``, after lower-casing and stripping punctuation) is
-    considered a duplicate, and the longest member of that group
-    (alphabetically first on ties) is kept. A threshold above 100 keeps
-    everything.
+    Like the old ``fuzzywuzzy.process.dedupe``: for each string, every other
+    string scoring at least ``threshold`` (by ``scorer``, after lower-casing
+    and treating punctuation as a separator) is considered a duplicate, and
+    the longest member of that group (alphabetically first on ties) is
+    kept. A threshold above 100 keeps everything.
     """
     strings = list(strings)
     if threshold > 100:
@@ -354,7 +357,7 @@ def fuzzy_dedupe(strings: Sequence[str], threshold: float = 95) -> list[int]:
         matches = process.extract(
             s,
             strings,
-            scorer=fuzz.token_set_ratio,
+            scorer=scorer,
             processor=default_process,
             score_cutoff=threshold,
             limit=None,
