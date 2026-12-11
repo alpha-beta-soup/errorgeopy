@@ -1,30 +1,14 @@
 API reference
 =============
 
+Everything listed under ``__all__`` in the package can be imported from
+``errorgeopy`` itself (``from errorgeopy import GeocoderPool, Precision``).
+The modules below are where each is defined.
+
 errorgeopy.geocoders
 --------------------
 
 .. automodule:: errorgeopy.geocoders
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
-errorgeopy.explore
-------------------
-
-.. automodule:: errorgeopy.explore
-    :members: explore, COLOURS, NOISE_COLOUR, TILES
-
-errorgeopy.cli
---------------
-
-.. automodule:: errorgeopy.cli
-    :members: main, FORMATS
-
-errorgeopy.cache
-----------------
-
-.. automodule:: errorgeopy.cache
     :members:
     :undoc-members:
     :show-inheritance:
@@ -37,10 +21,26 @@ errorgeopy.candidate
     :undoc-members:
     :show-inheritance:
 
-errorgeopy.components
----------------------
+errorgeopy.geocode
+------------------
 
-.. automodule:: errorgeopy.components
+.. automodule:: errorgeopy.geocode
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
+errorgeopy.reverse
+------------------
+
+.. automodule:: errorgeopy.reverse
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
+errorgeopy.precision
+--------------------
+
+.. automodule:: errorgeopy.precision
     :members:
     :undoc-members:
     :show-inheritance:
@@ -61,6 +61,14 @@ errorgeopy.bbox
     :undoc-members:
     :show-inheritance:
 
+errorgeopy.components
+---------------------
+
+.. automodule:: errorgeopy.components
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 errorgeopy.iso
 --------------
 
@@ -69,26 +77,31 @@ errorgeopy.iso
     :undoc-members:
     :show-inheritance:
 
-errorgeopy.precision
---------------------
+errorgeopy.cache
+----------------
 
-.. automodule:: errorgeopy.precision
+.. automodule:: errorgeopy.cache
     :members:
     :undoc-members:
     :show-inheritance:
 
-errorgeopy.geocode
+errorgeopy.explore
 ------------------
 
-.. automodule:: errorgeopy.geocode
-    :members:
-    :undoc-members:
-    :show-inheritance:
+.. automodule:: errorgeopy.explore
+    :members: explore, COLOURS, NOISE_COLOUR, TILES, MAX_SHAPE_RADIUS
 
-errorgeopy.reverse
+errorgeopy.cli
+--------------
+
+.. automodule:: errorgeopy.cli
+    :members: main, FORMATS
+
+errorgeopy.Ellipse
 ------------------
 
-.. automodule:: errorgeopy.reverse
-    :members:
-    :undoc-members:
-    :show-inheritance:
+Defined in a private module and imported from ``errorgeopy``; returned by
+:meth:`~errorgeopy.CandidateCollection.ellipse_axes`.
+
+.. autoclass:: errorgeopy.Ellipse
+    :members: semi_major, semi_minor, bearing

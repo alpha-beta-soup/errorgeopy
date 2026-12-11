@@ -1,201 +1,221 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
-  - explore() draws the covariance ellipse (95%), the medoid circle (75%)
-    and, as a layer switched off at first, each provider's bounding box;
-    ellipse=, medoid_circle= and boxes= turn them off. A bounding circle,
-    ellipse or medoid circle with a radius over 2,500 km
-    (MAX_SHAPE_RADIUS) is listed as too large to draw instead of being
-    drawn distorted. The demo shows the same shapes, each with a checkbox.
-  - first_choices() is each provider's best-ranked candidate in the
-    collection, not only rank 0, so it composes after a filter:
-    at_least(...).first_choices() keeps a provider whose top answer fails
-    with its best answer that passes. first_choices(precision) takes each
-    provider's best answer of exactly that precision. at_most(precision),
-    the counterpart of at_least(). The CLI's --first and the demo's
-    first-choice box now apply after the other filters; the CLI gains
-    --precision (exactly) and --at-most.
-  - Country and region codes. Components gain country_code (ISO 3166-1
-    alpha-2) and region_code (ISO 3166-2), read from the codes each
-    provider sends and, with the `countries` extra (pycountry), checked,
-    converted from three-letter and short forms, and looked up from names
-    where none was sent (errorgeopy.iso). component_agreement() and
-    agreed_components compare country and region by code, so
-    "Deutschland" and "Germany" agree. region_code is always the
-    first-level ISO 3166-2 subdivision: lower-level codes and names are
-    rolled up (ES-B to ES-CT), and Geocode.earth's macroregion is read as
-    its region, since its region is a level lower (London, not England).
-    The level below the region is kept as the subregion and
-    subregion_code components (Candidate.subregion and .subregion_code,
-    subregions and subregion_codes on collections) but not compared:
-    COMPARED_COMPONENTS lists what component_agreement() and
-    agreed_components compare. ArcGIS is asked for Subregion. ArcGIS is asked for Country and
-    RegionAbbr, and its place-name answers no longer lose their region and
-    country.
-  - Unitless measures of disagreement. contradiction(): the share of pairs
-    of answers further apart than their providers' claimed radii (from
-    bounding boxes, at least TYPICAL_RADII by precision) allow;
-    claimed_radii() and displacement_ratios() behind it.
-    cluster_entropy(): normalised entropy of the clusters at the natural
-    cut, 0 all together to 1 all apart.
+
+  Requirements and packaging
+  - Requires Python >= 3.9, geopy >= 2.4, Shapely >= 2.0, pyproj >= 3.4,
+    scipy >= 1.10, rapidfuzz >= 3.0 (replaces fuzzywuzzy and
+    python-Levenshtein). scikit-learn is no longer a dependency.
+  - Optional extras: `geopandas` (to_geodataframe()), `map` (explore(),
+    with folium) and `countries` (pycountry, for country and region codes).
+  - Packaging moved to pyproject.toml; CI moved from Travis to GitHub
+    Actions; tox dropped in favour of plain pytest. Tests no longer need
+    the network by default: live-service tests are marked "network" and
+    run weekly.
+  - Fully type-annotated, with a py.typed marker and mypy --strict in CI.
+  - Concave hulls and minimum bounding circles use Shapely's built-ins.
+    The vendored GPL smallestenclosingcircle module and the custom
+    Delaunay alpha-shape code are removed. utils is now the private module
+    _utils.
+
+  Results and provenance
+  - Every result is a Candidate: a geopy Location plus the name of the
+    provider that produced it and its rank within that provider's
+    results. Location is renamed Geocode and Address is renamed
+    ReverseGeocode (both subclasses of CandidateCollection);
+    LocationClusters is renamed GeocodeClusters. Iterating a result yields
+    Candidate objects, and results must be built from Candidates, not bare
+    geopy locations.
+  - The geometry (multipoint, centroid, medoid, medoid_distances, mbc,
+    mbc_radius, convex_hull, concave_hull(), agreement(), clusters() and
+    everything below) lives on CandidateCollection, so ReverseGeocode has
+    it too, over the points of the matched features. medoid replaces
+    most_central_location and returns the Candidate rather than a point.
+  - Hulls, bounding circles, centroids and clusters are computed in a
+    local azimuthal equidistant projection in metres instead of raw
+    degrees, and returned in WGS84. New: mbc_radius (metres).
+  - Anything that takes parameters is a method, and anything that does
+    not is a property: concave_hull(ratio, allow_holes) and
+    clusters(method, **kwargs) are methods, and the get_concave_hull and
+    get_clusters names are gone. Geocode, ReverseGeocode and
+    GeocodeClusters are iterable; equality compares length as well as
+    members.
+  - Views that return a collection of the same type, and so compose:
+    providers and by_provider(); first_choices(), each provider's
+    best-ranked candidate in the collection, so that after a filter it is
+    each provider's best answer that passed, and first_choices(precision),
+    its best answer of exactly that precision; at_least(precision) and
+    at_most(precision); confident(threshold).
+  - GeoJSON. __geo_interface__ on Candidate (a Feature with provider,
+    rank, address, precision and confidence properties), on collections (a
+    FeatureCollection) and on GeocodeClusters (with a cluster label per
+    feature); to_geojson() serialises them. Results carry their query
+    (CandidateCollection.query), which also appears in features.
+  - to_geodataframe() on results and on clusters, behind the `geopandas`
+    extra: one row per candidate with the GeoJSON properties as columns.
+
+  What each provider claims
+  - Match precision. Candidate.precision normalises each provider's claim
+    about how precisely it located the query (ArcGIS Addr_type, Google
+    location_type, Nominatim place_rank, Photon type, and others) to the
+    ordered Precision scale: POINT, INTERPOLATED, STREET, LOCALITY,
+    REGION, UNKNOWN. Collections gain precisions; Cluster gains precision
+    (its best member). Mappings for Nominatim, Photon, ArcGIS,
+    Geocode.earth (and so Pelias), OpenCage, HERE, MapBox and Geocodio are
+    tested against recorded live responses; GoogleV3 follows its
+    documentation. register_precision() adds mappings for other services.
+  - Match confidence. Candidate.confidence is the provider's own match
+    score normalised to 0..1 (ArcGIS, Pelias, Geocode.earth, HERE, Mapbox,
+    Geocodio, OpenCage), None for providers without one; confidences,
+    Cluster.confidence and register_confidence().
   - Bounding boxes. Candidate.bbox is the box the provider sent with the
     answer, (west, south, east, north), read from Nominatim, Photon,
     ArcGIS, Google, Pelias, Geocode.earth, OpenCage, HERE and Mapbox;
     bboxes, bbox_union, bbox_intersection and bbox_coverage(k) (where at
     least k boxes overlap) on collections; register_bbox().
-  - ellipse(p) and ellipse_axes(p) on collections: the covariance
-    (standard deviational) ellipse of the answers, and its semi-axes in
-    metres and bearing as an Ellipse, to show which way they disagree.
-    medoid_radius(share) and medoid_circle(share): the circle about the
-    medoid that takes in a share of the answers, which outliers left
-    outside it cannot move.
-  - Precision, confidence and component mappings for Geocode.earth,
-    OpenCage, HERE, MapBox and Geocodio checked against recorded live
-    responses. Geocode.earth's suburb and city are read per country, as
+  - Address components. Candidate.components holds the house number,
+    street, locality, city, subregion, region, postcode and country as the
+    provider reported them, with subregion_code, region_code and
+    country_code, read from the raw response by a per-service mapping
+    (register_components() adds one). Collections expose components (per
+    component, per candidate), component_agreement() (the share agreeing
+    on each part) and agreed_components (the parts every candidate agrees
+    on, with their values); COMPARED_COMPONENTS lists the parts they
+    compare. Geocode.earth's suburb and city are read per country, as
     recorded across 20-odd countries: New Zealand and Australia put the
-    suburb in `locality`, unlike the rest. MapBox is no longer cached by default (its terms forbid
-    caching temporary results) and HERE is cached for at most 30 days.
-  - limits.concurrency: how many requests to a provider geocode_many() and
-    reverse_many() keep in flight at once (default 1); the rate limit
-    still spaces request starts. Geocoder.concurrency.
-  - explore() on results and on clusters, behind the `map` extra: a
-    folium map of the candidates coloured by provider or cluster, with
-    the medoid, bounding circle, convex hull and, for a reverse result,
-    the query point and its displacement to each answer.
-  - to_geodataframe() on results and on clusters, behind the `geopandas`
-    extra: one row per candidate with the GeoJSON properties as columns.
-  - A command line: `errorgeopy geocode` and `errorgeopy reverse`, queries
-    from arguments, a CSV file or standard input, out as text, GeoJSON, CSV
-    per candidate or a summary per query, with the same views as Python.
+    suburb in `locality`, unlike the rest.
+  - Country and region codes (errorgeopy.iso). country_code is ISO 3166-1
+    alpha-2 and region_code the first-level ISO 3166-2 subdivision, read
+    from the codes each provider sends and, with the `countries` extra,
+    checked, converted from three-letter and short forms, looked up from
+    names where none was sent, and rolled up from lower levels (ES-B to
+    ES-CT). Geocode.earth's macroregion is read as its region, since its
+    region is a level lower (London, not England). Country and region are
+    compared by code, so "Deutschland" and "Germany" agree.
+  - The level below the region is kept as the subregion and
+    subregion_code components (Candidate.subregion and .subregion_code,
+    subregions and subregion_codes on collections) but not compared,
+    since providers' second levels differ in kind.
+  - The pool asks Nominatim for addressdetails, and ArcGIS for Addr_type
+    and its address fields (including Subregion, Country and RegionAbbr)
+    unless the configuration sets out_fields itself. ArcGIS's place-name
+    answers no longer lose their region and country.
+
+  Measuring disagreement
+  - Agreement score. agreement(distance) is the share of candidates
+    within distance metres of the medoid, a dimensionless companion to
+    mbc_radius; medoid_distances gives the distances it is built from.
+  - ellipse(p) and ellipse_axes(p): the covariance (standard deviational)
+    ellipse of the answers, and its semi-axes in metres and bearing as an
+    Ellipse, to show which way they disagree. medoid_radius(share) and
+    medoid_circle(share): the circle about the medoid that takes in a
+    share of the answers, which outliers left outside it cannot move.
+  - Unitless measures. contradiction(): the share of pairs of answers
+    further apart than their providers' claimed radii allow;
+    claimed_radii(typical) and displacement_ratios(typical) behind it. A
+    claimed radius is half the diagonal of the provider's bounding box but
+    at least TYPICAL_RADII for the answer's precision (typical=None for
+    boxes only). cluster_entropy(): normalised entropy of the clusters at
+    the natural cut, 0 all together to 1 all apart.
+  - Clustering is reimplemented on scipy: DBSCAN (epsilon and min_samples
+    in metres; noise exposed as GeocodeClusters.noise) and agglomerative
+    hierarchical clustering (any scipy linkage, cut by distance or count,
+    or with neither at the natural distance). Mean shift and affinity
+    propagation are removed. Custom clustering functions over an (n, 2)
+    array of metres are accepted. Clusters are sorted largest first and
+    relabelled from 0; GeocodeClusters.labels gives the label of every
+    candidate. clusters() always returns a GeocodeClusters (empty for no
+    candidates).
+  - Cluster is a frozen dataclass with __len__, generic in the collection
+    type. Cluster.location is now Cluster.members; Cluster.providers
+    ("which providers agree") and Cluster.medoid are new, and
+    Cluster.centroid is the true centroid of the members.
+    GeocodeClusters.location is GeocodeClusters.geocode.
   - The hierarchical clustering tree as numbers: merge_distances(),
-    natural_distance(), join_distances() and linkage() on collections;
-    clusters("hierarchical") with no distance cuts at the natural one.
-  - Match confidence. Candidate.confidence is the provider's own match
-    score normalised to 0..1 (ArcGIS, Pelias, Geocode.earth, HERE, Mapbox,
-    Geocodio, OpenCage), None for providers without one; confidences,
-    confident(threshold), Cluster.confidence, register_confidence(); in
-    GeoJSON properties.
-  - Cache policies. A `cache` setting per provider (full, point or off,
-    with an optional max_age) says what the Cache may keep of its
-    answers, defaulting from the providers' terms: ArcGIS off, GoogleV3
-    coordinates only for 30 days, everything else full. The policy is
-    part of the cache key.
-  - Address components. Candidate.components holds the house number, street,
-    locality, city, region, postcode and country as the provider reported
-    them, read from the raw response by a per-service mapping like
-    precision (register_components() adds one). Collections expose
-    components (per component, per candidate) and component_agreement()
-    (the share agreeing on each part) and agreed_components (the parts
-    every candidate agrees on, with their values). Nominatim is asked for
-    addressdetails and ArcGIS for the address fields by default.
-  - The geometry of Geocode (multipoint, centroid, medoid,
-    medoid_distances, mbc, mbc_radius, convex_hull, concave_hull(),
-    agreement(), clusters()) moves to CandidateCollection, so
-    ReverseGeocode has it too, over the points of the matched features.
-    Cluster and GeocodeClusters are generic in the collection type.
+    natural_distance(), join_distances() and linkage() on collections.
+
+  Reverse geocoding
   - ReverseGeocode gains consensus (the address most like all the
     others), similarities, similarity() (mean pairwise token_set_ratio),
     displacements (metres from the query point to each answer) and
     nearest.
-  - ReverseGeocode.longest_common_substring() is replaced by
-    common_tokens(): the words every address contains after lower-casing,
-    folding diacritics and dropping punctuation, so providers' formatting
-    differences no longer cut the common part short.
+  - dedupe() returns a ReverseGeocode, and extract() returns
+    (Candidate, score) pairs with float scores. extract() scores with
+    token_set_ratio by default, not WRatio, which gave any address
+    sharing one word ("Street") with the expectation the same 85.5;
+    its limit counts distinct addresses, as documented, and a processor
+    argument replaces (or, with None, skips) the lower-casing and
+    punctuation stripping.
+  - longest_common_substring() is replaced by common_tokens(): the words
+    every address contains after lower-casing and dropping punctuation, so
+    providers' formatting differences no longer cut the common part short.
+    Diacritics are kept, there and when comparing components: Taitā and
+    Taita are different words. (Only the lookup of region names in ISO
+    3166-2 folds them.)
+  - Empty ReverseGeocode methods return empty values rather than None; the
+    never-implemented longest_common_sequence, regex, parse and tag stubs
+    are removed.
+
+  Providers and the pool
+  - The default pool is built on demand instead of at import, and is now
+    Nominatim (with a user agent), ArcGIS and Photon. GoogleV3 is no
+    longer a default because it requires an API key.
+  - GeocoderPool: geopy instances passed in are used as-is (previously
+    they were re-created without their configuration); duplicate providers
+    are removed by name; fromfile() parses YAML or JSON without a caller;
+    geocode() and reverse() accept per-call keyword arguments; all geopy
+    service errors (not just timeouts) are skipped with a warning, or
+    raised with skip_errors=False.
+  - Configuration values may refer to environment variables as ${NAME} or
+    ${NAME:-default}; an unset variable without a default raises
+    ConfigError when the pool is built.
   - Named provider instances: a configuration block with a `geocoder`
     field names the geopy class, and the block's key becomes the
     provider's name in results; Geocoder.from_instance(name=...). Two
     instances of one service (public and self-hosted Nominatim, several
-    Pelias servers) can share a pool. Cache keys use the provider name.
-  - docs/demo.py: an interactive local web demo (standard library server,
-    Leaflet map) of forward and reverse geocoding across providers.
-  Requires Python >= 3.9, geopy >= 2.4, Shapely >= 2.0, pyproj >= 3.4,
-  scipy >= 1.10, rapidfuzz >= 3.0 (replaces fuzzywuzzy and
-  python-Levenshtein). scikit-learn is no longer a dependency.
-  - Packaging moved to pyproject.toml; CI moved from Travis to GitHub Actions;
-    tox dropped in favour of plain pytest. Tests no longer need the network by
-    default: live-service tests are marked "network" and run weekly.
-  - Fully type-annotated, with a py.typed marker and mypy --strict in CI.
-  - Hulls, bounding circles, centroids and clusters are now computed in a local
-    azimuthal equidistant projection in metres instead of raw degrees, and
-    returned in WGS84.
-  - Clustering is reimplemented on scipy: DBSCAN (epsilon and min_samples in
-    metres; noise exposed as LocationClusters.noise) and agglomerative
-    hierarchical clustering (any scipy linkage, cut by distance or count).
-    Mean shift and affinity propagation are removed. Custom clustering
-    functions over an (n, 2) array of metres are accepted. Clusters are sorted
-    largest first and relabelled from 0; LocationClusters.labels gives the
-    label of every candidate. Cluster is a frozen dataclass with __len__.
-  - Provenance. Every result is a Candidate: a geopy Location plus the name
-    of the provider that produced it and its rank within that provider's
-    results. Location is renamed Geocode and Address is renamed ReverseGeocode
-    (both subclasses of CandidateCollection); LocationClusters is renamed
-    GeocodeClusters. Iterating a result yields Candidate objects, and results
-    must be built from Candidates, not bare geopy locations. New: providers,
-    by_provider(), first_choices(), Cluster.providers ("which providers
-    agree"), Cluster.medoid, Geocode.medoid (replaces most_central_location,
-    and returns the Candidate rather than a point). Cluster.location is now
-    Cluster.members, and Cluster.centroid is now the true centroid of the
-    members (the member nearest it is Cluster.medoid). GeocodeClusters.location
-    is GeocodeClusters.geocode. ReverseGeocode.dedupe() returns a
-    ReverseGeocode, and extract() returns (Candidate, score) pairs.
-  - Match precision. Candidate.precision normalises each provider's claim
-    about how precisely it located the query (ArcGIS Addr_type, Google
-    location_type, Nominatim place_rank, Photon type, and others) to the
-    ordered Precision scale: POINT, INTERPOLATED, STREET, LOCALITY, REGION,
-    UNKNOWN. Collections gain precisions and at_least(precision); Cluster
-    gains precision (its best member); precision appears in GeoJSON
-    properties. Mappings for Nominatim, Photon, ArcGIS and GoogleV3 are
-    tested against recorded responses; Pelias, Geocode.earth, OpenCage, HERE,
-    MapBox and Geocodio follow their documentation. register_precision()
-    adds mappings for other services. The pool asks ArcGIS for Addr_type
-    (out_fields) unless the configuration sets out_fields itself.
-  - GeoJSON. __geo_interface__ on Candidate (a Feature with provider, rank
-    and address properties), on Geocode and ReverseGeocode (a
-    FeatureCollection) and on GeocodeClusters (a FeatureCollection with a
-    cluster label per feature); to_geojson() serialises them.
-  - Bulk geocoding. GeocoderPool.geocode_many() and reverse_many() yield one
-    result per query, in order, lazily, with one worker thread per provider
-    so that each provider runs at its own rate limit; identical queries are
-    sent once. Results carry their query (CandidateCollection.query), which
-    also appears in GeoJSON features.
+    Pelias servers) can share a pool.
   - Rate limits and retries. Every provider's calls go through geopy's
-    RateLimiter. A "limits" configuration block (min_delay_seconds,
+    RateLimiter. A `limits` configuration block (min_delay_seconds,
     max_retries, error_wait_seconds) sets them per provider; the defaults
-    are no delay and two retries five seconds apart, and Nominatim defaults
-    to a one second delay per its usage policy. Geocoder.call() replaces the
-    private _action helper; Geocoder.service and Geocoder.limits are new.
-    PROVIDER_DEFAULTS is keyed by configuration block (geocode, reverse,
-    limits) and merged into each Geocoder at construction.
-  - Cache. GeocoderPool(cache=path_or_Cache) keeps every provider's answers
-    in a SQLite file (standard library only), keyed by provider,
-    configuration, method, arguments and query; no match is cached, failures
-    are not; Cache(max_age=...) expires entries.
-  - Agreement score. Geocode.agreement(distance) is the share of candidates
-    within distance metres of the medoid, a dimensionless companion to
-    mbc_radius; Geocode.medoid_distances gives the distances it is built from.
-  - New: Geocode.mbc_radius (metres), iteration over Geocode, ReverseGeocode
-    and GeocodeClusters. Anything that takes parameters is a method, and
-    anything that does not is a property: concave_hull(ratio, allow_holes)
-    and clusters(method, **kwargs) are methods, and the get_concave_hull and
-    get_clusters names are gone.
-  - Concave hulls and minimum bounding circles now use Shapely's built-ins.
-    The vendored GPL smallestenclosingcircle module and the custom Delaunay
-    alpha-shape code are removed. utils is now the private module _utils.
-  - Configuration values may refer to environment variables as ${NAME} or
-    ${NAME:-default}; an unset variable without a default raises ConfigError
-    when the pool is built.
-  - Default geocoder pool is built on demand instead of at import, and is now
-    Nominatim (with a user agent), ArcGIS and Photon. GoogleV3 is no longer a
-    default because it requires an API key.
-  - GeocoderPool: geopy instances passed in are used as-is (previously they
-    were re-created without their configuration); duplicate providers are
-    removed by name; fromfile() parses YAML or JSON without a caller; geocode()
-    and reverse() accept per-call keyword arguments; all geopy service errors
-    (not just timeouts) are skipped with a warning, or raised with
-    skip_errors=False.
-  - ReverseGeocode.extract() scores are floats; empty ReverseGeocode methods
-    return empty values rather than None; the never-implemented
-    longest_common_sequence, regex, parse and tag stubs are removed.
-  - Geocode.clusters() always returns a GeocodeClusters (empty for no
-    candidates); equality compares length as well as members.
+    are no delay and two retries five seconds apart, and Nominatim
+    defaults to a one second delay per its usage policy. Geocoder.call()
+    replaces the private _action helper; Geocoder.service and
+    Geocoder.limits are new. PROVIDER_DEFAULTS is keyed by configuration
+    block (geocode, reverse, limits, cache) and merged into each Geocoder
+    at construction.
+  - Bulk geocoding. GeocoderPool.geocode_many() and reverse_many() yield
+    one result per query, in order, lazily, with one worker thread per
+    provider so that each provider runs at its own rate limit; identical
+    queries are sent once. limits.concurrency (Geocoder.concurrency, default
+    1) keeps more requests to a provider in flight; the rate limit still
+    spaces request starts.
+  - Cache. GeocoderPool(cache=path_or_Cache) keeps providers' answers in a
+    SQLite file (standard library only), keyed by provider name,
+    configuration, method, arguments and query; no match is cached,
+    failures are not; Cache(max_age=...) expires entries. A `cache`
+    setting per provider (full, point or off, with an optional max_age)
+    says what may be kept, and is part of the key. The defaults follow the
+    providers' terms: ArcGIS and MapBox off, GoogleV3 coordinates only for
+    30 days, HERE full for 30 days, everything else full.
+
+  Tools
+  - A command line: `errorgeopy geocode` and `errorgeopy reverse` (or
+    `python -m errorgeopy`), queries from arguments, a CSV file or
+    standard input, out as text, GeoJSON, CSV per candidate or a summary
+    per query. --precision (exactly), --at-least, --at-most and
+    --confident narrow the candidates as the Python views do, and --first
+    then keeps each provider's best-ranked answer that is left.
+  - explore() on results and on clusters, behind the `map` extra: a
+    folium map of the candidates coloured by provider or cluster, with
+    the medoid, bounding circle, convex hull, covariance ellipse (95%),
+    medoid circle (75%) and, as a layer switched off at first, each
+    provider's bounding box; hull=, circle=, ellipse=, medoid_circle= and
+    boxes= leave them out. For a reverse result it shows the query point
+    and its displacement to each answer. A bounding circle, ellipse or
+    medoid circle with a radius over 2,500 km (MAX_SHAPE_RADIUS) is listed
+    as too large to draw instead of being drawn distorted.
+  - docs/demo.py: an interactive local web demo (standard library server,
+    Leaflet map) of forward and reverse geocoding across providers, with
+    the same shapes, the clustering tree, and filters as in Python.
+
 v1.0.1, 2017-04-11 -- Bug fixes; expanded test coverage.
 v1.0.0, 2016-10-30 -- Packaging.
 v0.0.4, 2016-09-09 -- Reverse geocoding; fuzzy string matching; longest common substring; tests.

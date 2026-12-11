@@ -17,6 +17,11 @@ extensions = [
     "sphinx.ext.intersphinx",
 ]
 
+# Render "Attributes:" sections as fields of the class, so that dataclass
+# and NamedTuple fields, which autodoc also documents, are not described
+# twice.
+napoleon_use_ivar = True
+
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
     "geopy": ("https://geopy.readthedocs.io/en/stable/", None),
