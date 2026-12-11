@@ -56,12 +56,31 @@
   .leaflet-container.reverse-mode { cursor: crosshair; }
   .ramp { display: inline-block; width: 90px; height: 10px; vertical-align: -1px; border-radius: 2px; background: linear-gradient(to right, #fef0d9, #fdcc8a, #fc8d59, #e34a33, #b30000); }
   .dot-inline { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; }
+  details.providers { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 0 0 12px; }
+  details.providers summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+  details.providers summary .muted { font-weight: normal; }
+  .provider-row { display: grid; grid-template-columns: auto 12px 1fr auto auto; align-items: center; gap: 6px; padding: 3px 0; font-size: 13px; }
+  .provider-row.off .name, .provider-row.off .returned { color: var(--muted); text-decoration: line-through; }
+  .provider-row .dot-inline { width: 12px; height: 12px; }
+  .provider-row input[type=number] { width: 48px; padding: 2px 4px; border: 1px solid #cbd5e1; border-radius: 4px; font: inherit; }
+  .provider-row .returned { color: var(--muted); font-size: 11px; min-width: 58px; }
+  .provider-actions { display: flex; gap: 10px; margin-top: 4px; font-size: 12px; }
+  .provider-actions button { background: none; color: var(--accent); padding: 0; }
 </style>
 </head>
 <body>
 <aside>
   <h1>errorgeopy <small>geocoding in a disagreeing world</small></h1>
   <p class="lead">Geocodes a string address with multiple geocoding providers, and shows the extent of displacement.</p>
+  <details class="providers" id="providers-panel" open>
+    <summary>Providers <span class="muted" id="providers-summary"></span></summary>
+    <p class="hint" title="Each provider is asked once per query for up to its maximum, and the page keeps its top-ranked candidates, so changing these asks no provider again.">Switch providers off, or set how many forward candidates each contributes (its top-ranked ones). Changes ask no provider again. &#9432;</p>
+    <div id="providers"></div>
+    <div class="provider-actions">
+      <button type="button" id="providers-all">all on</button>
+      <button type="button" id="providers-reset">reset to configuration</button>
+    </div>
+  </details>
   <div class="tabs">
     <button type="button" data-tab="forward" class="active">Forward</button>
     <button type="button" data-tab="reverse">Reverse</button>
@@ -163,6 +182,73 @@ let currentReverse = null;   // last reverse payload
 let lastClick = null;        // last reverse query
 let providerColour = {};     // provider name -> colour
 let timer = null;
+let providerInfo = [];       // [{name, service, limit, results}] from the server
+let maxResults = 10;
+let enabled = new Set();     // provider names switched on
+let counts = {};             // provider name -> candidates to keep
+const STORE = "errorgeopy-demo-providers";
+
+function loadSettings() {
+  try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; }
+}
+function saveSettings() {
+  try { localStorage.setItem(STORE, JSON.stringify({ off: providerInfo.map(p => p.name).filter(n => !enabled.has(n)), counts })); } catch { /* storage unavailable */ }
+}
+
+function resetProviders(saved = {}) {
+  const off = new Set(saved.off || []);
+  enabled = new Set(providerInfo.map(p => p.name).filter(n => !off.has(n)));
+  counts = {};
+  providerInfo.forEach(p => {
+    const n = (saved.counts || {})[p.name];
+    counts[p.name] = Number.isInteger(n) && n >= 1 && n <= maxResults ? n : p.results;
+  });
+}
+
+function providerParams() {
+  const on = providerInfo.map(p => p.name).filter(n => enabled.has(n));
+  const kept = {};
+  on.forEach(n => { kept[n] = counts[n]; });
+  return { providers: on.join(","), counts: JSON.stringify(kept) };
+}
+
+function renderProviders() {
+  const returned = (current && current.returned) || {};
+  const box = $("providers");
+  box.innerHTML = "";
+  providerInfo.forEach(p => {
+    const on = enabled.has(p.name);
+    const row = document.createElement("div");
+    row.className = "provider-row" + (on ? "" : " off");
+    const got = p.name in returned ? `of ${returned[p.name]}` : "";
+    const title = p.limit ? `asked for up to ${maxResults}` : `geopy cannot ask ${p.service} for a number of results; it returns its own default, and the page keeps the top ones`;
+    row.innerHTML = `<input type="checkbox" ${on ? "checked" : ""} aria-label="use ${p.name}">
+      <span class="dot-inline" style="background:${providerColour[p.name]}"></span>
+      <span class="name" title="${p.service}">${p.name}</span>
+      <input type="number" min="1" max="${maxResults}" step="1" value="${counts[p.name]}" ${on ? "" : "disabled"} aria-label="candidates from ${p.name}" title="forward candidates to keep from ${p.name}">
+      <span class="returned" title="${title}">${got}</span>`;
+    row.querySelector("input[type=checkbox]").addEventListener("change", e => {
+      if (e.target.checked) enabled.add(p.name); else enabled.delete(p.name);
+      providersChanged();
+    });
+    row.querySelector("input[type=number]").addEventListener("input", e => {
+      const n = Math.round(Number(e.target.value));
+      if (!(n >= 1 && n <= maxResults)) return;
+      counts[p.name] = n;
+      clearTimeout(timer);
+      timer = setTimeout(providersChanged, 250);
+    });
+    box.appendChild(row);
+  });
+  $("providers-summary").textContent = `${enabled.size} of ${providerInfo.length} on`;
+}
+
+function providersChanged() {
+  saveSettings();
+  renderProviders();
+  if (tab === "forward" && current) geocode();
+  if (tab === "reverse" && lastClick) reverse(lastClick);
+}
 
 function assignColours(providers) {
   providers.forEach(name => { if (!(name in providerColour)) providerColour[name] = PALETTE[Object.keys(providerColour).length % PALETTE.length]; });
@@ -288,10 +374,11 @@ async function geocode() {
   if (!q) return;
   $("go").disabled = true;
   try {
-    const params = { q, distance: $("distance").value, epsilon: $("epsilon").value, first: $("first").checked ? "1" : "0", method: document.querySelector("input[name=method]:checked").value };
+    const params = { q, distance: $("distance").value, epsilon: $("epsilon").value, first: $("first").checked ? "1" : "0", method: document.querySelector("input[name=method]:checked").value, ...providerParams() };
     if ($("confident").checked) params.min_confidence = $("confidence").value / 100;
     current = await api("/api/geocode", params);
     render();
+    renderProviders();
   } catch (err) {
     $("notes").innerHTML = "";
     note("notes", err.message, "error");
@@ -354,7 +441,8 @@ async function reverse(latlng) {
   lastClick = latlng;
   $("r-summary").innerHTML = '<p class="hint">Asking the providers…</p>';
   try {
-    currentReverse = await api("/api/reverse", { lat: latlng.lat.toFixed(6), lon: latlng.lng.toFixed(6), distance: $("r-distance").value });
+    const { providers } = providerParams();
+    currentReverse = await api("/api/reverse", { lat: latlng.lat.toFixed(6), lon: latlng.lng.toFixed(6), distance: $("r-distance").value, providers });
     renderReverse();
   } catch (err) {
     $("r-notes").innerHTML = "";
@@ -392,10 +480,26 @@ $("confidence").addEventListener("input", () => {
 });
 map.on("click", e => { if (tab === "reverse") reverse(e.latlng); });
 
-// #reverse=lat,lon opens the reverse tab on that point; useful for sharing.
-const hash = location.hash.match(/^#reverse=(-?[\d.]+),(-?[\d.]+)$/);
-if (hash) { showTab("reverse"); reverse(L.latLng(+hash[1], +hash[2])); }
-else geocode();
+$("providers-all").addEventListener("click", () => { enabled = new Set(providerInfo.map(p => p.name)); providersChanged(); });
+$("providers-reset").addEventListener("click", () => { resetProviders(); providersChanged(); });
+
+async function start() {
+  try {
+    const info = await api("/api/providers", {});
+    providerInfo = info.providers;
+    maxResults = info.max;
+    assignColours(providerInfo.map(p => p.name));  // fixed colours, whatever is switched off
+    resetProviders(loadSettings());
+    renderProviders();
+  } catch (err) {
+    note("notes", err.message, "error");
+  }
+  // #reverse=lat,lon opens the reverse tab on that point; useful for sharing.
+  const hash = location.hash.match(/^#reverse=(-?[\d.]+),(-?[\d.]+)$/);
+  if (hash) { showTab("reverse"); reverse(L.latLng(+hash[1], +hash[2])); }
+  else geocode();
+}
+start();
 </script>
 </body>
 </html>

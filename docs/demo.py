@@ -9,8 +9,11 @@ need not be), then open the address it prints::
 The page shows every candidate coloured by provider, the medoid, the minimum
 bounding circle and the convex hull, with the agreement score and DBSCAN
 clusters recomputed as you move the sliders. Clicking the map reverse
-geocodes that point. Responses are cached (in memory unless ``--cache`` names
-a file) so that changing a slider does not ask the providers again.
+geocodes that point. Providers can be switched off, and the number of
+candidates taken from each set, without asking the providers again: each is
+asked once per query for up to :data:`MAX_RESULTS` candidates, and the page
+keeps the top-ranked ones. Responses are cached (in memory unless
+``--cache`` names a file).
 
 The server is the standard library's; the page uses Leaflet and OpenStreetMap
 tiles from the web. It is a demonstration, not a service: do not expose it
@@ -20,12 +23,14 @@ beyond your own machine.
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import logging
 import sys
 import threading
-import warnings
 import webbrowser
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,7 +43,16 @@ from shapely.geometry.base import BaseGeometry
 # Run from a checkout without installing the package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from errorgeopy import Cache, Geocode, GeocoderPool, ReverseGeocode  # noqa: E402
+import geopy.exc  # noqa: E402
+
+from errorgeopy import (  # noqa: E402
+    Cache,
+    Candidate,
+    Geocode,
+    Geocoder,
+    GeocoderPool,
+    ReverseGeocode,
+)
 from errorgeopy.geocoders import USER_AGENT  # noqa: E402
 
 PAGE = Path(__file__).with_name("demo.html")
@@ -61,7 +75,15 @@ DEMO_CONFIG = {
 }
 """The free providers, each asked for several forward candidates so there is
 disagreement to look at; reverse geocoding keeps one answer per provider."""
+
+MAX_RESULTS = 10
+"""The most forward candidates the demo asks any provider for. The page
+keeps each provider's top-ranked ones, up to the number set for it."""
+
 Payload = dict[str, Any]
+Answers = tuple[list[Candidate], "str | None"]
+"""One provider's candidates for one query, and its error message if it
+failed (then the list is empty)."""
 
 
 def geometry(geom: BaseGeometry | None) -> Payload | None:
@@ -70,33 +92,131 @@ def geometry(geom: BaseGeometry | None) -> Payload | None:
 
 
 class Demo:
-    """A pool plus the results it has already produced, so that moving a
-    slider recomputes the statistics without asking the providers again
-    (the pool's cache does that for answers, but not for failures)."""
+    """A pool, asked one provider at a time, plus the answers it has already
+    produced, so that switching providers on and off, changing how many
+    candidates each contributes or moving a slider recomputes the
+    statistics without asking the providers again (the pool's cache does
+    that for answers, but not for failures).
+
+    Each provider is reached through a pool of its own that shares the
+    main pool's cache; the provider's :class:`~errorgeopy.Geocoder`, and so
+    its rate limit, is the same object in both.
+    """
 
     def __init__(self, pool: GeocoderPool) -> None:
         self.pool = pool
         self._lock = threading.Lock()
-        self._geocodes: dict[str, tuple[Geocode, list[str]]] = {}
-        self._reverses: dict[tuple[float, float], tuple[ReverseGeocode, list[str]]] = {}
+        self._answers: dict[tuple[str, str, str], Answers] = {}
+        self._single = {
+            g.name: GeocoderPool(geocoders=[g], cache=pool.cache, skip_errors=False)
+            for g in pool.geocoders
+        }
 
-    def geocode(self, query: str) -> tuple[Geocode, list[str]]:
-        with self._lock:
-            if query not in self._geocodes:
-                with warnings.catch_warnings(record=True) as caught:
-                    warnings.simplefilter("always")
-                    result = self.pool.geocode(query)
-                self._geocodes[query] = (result, [str(w.message) for w in caught])
-            return self._geocodes[query]
+    @property
+    def providers(self) -> list[Geocoder]:
+        return self.pool.geocoders
 
-    def reverse(self, lat: float, lon: float) -> tuple[ReverseGeocode, list[str]]:
+    def provider_info(self) -> list[Payload]:
+        """Each provider's name and service, whether geopy lets it be asked
+        for a number of results (``limit``), and how many forward candidates
+        the configuration asks it for: its ``limit``, 1 when it asks for
+        exactly one, or :data:`MAX_RESULTS` when it asks for several
+        without a limit."""
+        info = []
+        for g in self.providers:
+            kwargs = g.geocode_kwargs
+            if kwargs.get("exactly_one", True):
+                results = 1
+            else:
+                results = int(kwargs.get("limit") or MAX_RESULTS)
+            info.append(
+                {
+                    "name": g.name,
+                    "service": g.service,
+                    "limit": _takes_limit(g),
+                    "results": max(1, min(results, MAX_RESULTS)),
+                }
+            )
+        return info
+
+    def _ask(self, method: str, g: Geocoder, query: Any) -> Answers:
+        single = self._single[g.name]
+        try:
+            if method == "geocode":
+                extra: dict[str, Any] = {"exactly_one": False}
+                if _takes_limit(g):
+                    extra["limit"] = MAX_RESULTS
+                result: Geocode | ReverseGeocode = single.geocode(query, **extra)
+            else:
+                result = single.reverse(query)
+        except geopy.exc.GeocoderServiceError as exc:
+            return [], f"{g.name}: {type(exc).__name__}: {exc}"
+        return result.candidates, None
+
+    def answers(
+        self, method: str, query: Any, providers: Sequence[str] | None = None
+    ) -> dict[str, Answers]:
+        """Each named provider's answers to ``query`` (all providers by
+        default), asking those not yet asked in parallel."""
+        wanted = [g for g in self.providers if providers is None or g.name in providers]
+        key = json.dumps(query)
         with self._lock:
-            if (lat, lon) not in self._reverses:
-                with warnings.catch_warnings(record=True) as caught:
-                    warnings.simplefilter("always")
-                    result = self.pool.reverse((lat, lon))
-                self._reverses[(lat, lon)] = (result, [str(w.message) for w in caught])
-            return self._reverses[(lat, lon)]
+            missing = [g for g in wanted if (method, g.name, key) not in self._answers]
+        if missing:
+            with ThreadPoolExecutor(max_workers=len(missing)) as executor:
+                asked = list(
+                    executor.map(lambda g: self._ask(method, g, query), missing)
+                )
+            with self._lock:
+                for g, answer in zip(missing, asked):
+                    self._answers[(method, g.name, key)] = answer
+        with self._lock:
+            return {g.name: self._answers[(method, g.name, key)] for g in wanted}
+
+    def geocode(
+        self,
+        query: str,
+        providers: Sequence[str] | None = None,
+        counts: Mapping[str, int] | None = None,
+    ) -> tuple[Geocode, list[str]]:
+        """Forward geocodes ``query`` with the named providers (all by
+        default), keeping each provider's top ``counts[name]`` candidates
+        (all of them when it has no count), in provider order."""
+        found = self.answers("geocode", query, providers)
+        candidates = [
+            c
+            for name, (cands, _) in found.items()
+            for c in cands
+            if counts is None or name not in counts or c.rank < counts[name]
+        ]
+        errors = [error for _, error in found.values() if error]
+        return Geocode(candidates, query=query), errors
+
+    def reverse(
+        self, lat: float, lon: float, providers: Sequence[str] | None = None
+    ) -> tuple[ReverseGeocode, list[str]]:
+        """Reverse geocodes a point with the named providers (all by
+        default), as each is configured."""
+        found = self.answers("reverse", [lat, lon], providers)
+        candidates = [c for cands, _ in found.values() for c in cands]
+        errors = [error for _, error in found.values() if error]
+        return ReverseGeocode(candidates, query=(lat, lon)), errors
+
+    def returned(self, method: str, query: Any) -> dict[str, int]:
+        """How many candidates each provider asked so far returned."""
+        key = json.dumps(query)
+        with self._lock:
+            return {
+                name: len(cands)
+                for (m, name, k), (cands, _) in self._answers.items()
+                if m == method and k == key
+            }
+
+
+def _takes_limit(g: Geocoder) -> bool:
+    """Whether geopy lets this provider's ``geocode`` be asked for a number
+    of results."""
+    return "limit" in inspect.signature(g.geocoder.geocode).parameters
 
 
 def geocode_payload(
@@ -107,14 +227,17 @@ def geocode_payload(
     first: bool,
     min_confidence: float | None,
     method: str = "dbscan",
+    providers: Sequence[str] | None = None,
+    counts: Mapping[str, int] | None = None,
 ) -> Payload:
     """Geocodes ``query`` and gathers everything the page draws, over every
     candidate, or (``first``) each provider's first choice only, or
     (``min_confidence``) only candidates whose provider reports at least
     that match confidence. ``method`` is ``"dbscan"`` (``epsilon`` as the
     neighbourhood) or ``"hierarchical"`` (``epsilon`` as the complete-linkage
-    cut distance)."""
-    result, caught = demo.geocode(query)
+    cut distance). ``providers`` and ``counts`` choose the providers and how
+    many candidates each contributes (see :meth:`Demo.geocode`)."""
+    result, caught = demo.geocode(query, providers, counts)
     scored = sum(c is not None for c in result.confidences)
     if first:
         result = result.first_choices()
@@ -146,16 +269,23 @@ def geocode_payload(
         "mbc": geometry(result.mbc),
         "convex_hull": geometry(result.convex_hull),
         "medoid": None if medoid is None else medoid.feature(),
+        "returned": demo.returned("geocode", query),
         "warnings": caught,
     }
 
 
 def reverse_payload(
-    demo: Demo, lat: float, lon: float, distance: float, threshold: float
+    demo: Demo,
+    lat: float,
+    lon: float,
+    distance: float,
+    threshold: float,
+    providers: Sequence[str] | None = None,
 ) -> Payload:
-    """Reverse geocodes a point and compares the answers that come back, as
-    addresses and as places on the map."""
-    result, caught = demo.reverse(lat, lon)
+    """Reverse geocodes a point with the named providers (all by default)
+    and compares the answers that come back, as addresses and as places on
+    the map."""
+    result, caught = demo.reverse(lat, lon, providers)
     features = result.features()
     consensus = result.consensus
     for feature, away, to_medoid, similarity, candidate in zip(
@@ -192,8 +322,18 @@ def make_handler(demo: Demo) -> type[BaseHTTPRequestHandler]:
             url = urlparse(self.path)
             params = {k: v[-1] for k, v in parse_qs(url.query).items()}
             try:
+                providers = (
+                    [p for p in params["providers"].split(",") if p]
+                    if "providers" in params
+                    else None
+                )
                 if url.path == "/":
                     self._send(HTTPStatus.OK, PAGE.read_bytes(), "text/html")
+                elif url.path == "/api/providers":
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"providers": demo.provider_info(), "max": MAX_RESULTS},
+                    )
                 elif url.path == "/api/geocode":
                     payload = geocode_payload(
                         demo,
@@ -207,6 +347,8 @@ def make_handler(demo: Demo) -> type[BaseHTTPRequestHandler]:
                             else None
                         ),
                         params.get("method", "dbscan"),
+                        providers,
+                        _counts(params.get("counts")),
                     )
                     self._send_json(HTTPStatus.OK, payload)
                 elif url.path == "/api/reverse":
@@ -216,6 +358,7 @@ def make_handler(demo: Demo) -> type[BaseHTTPRequestHandler]:
                         float(params["lon"]),
                         float(params.get("distance", 50)),
                         float(params.get("threshold", 95)),
+                        providers,
                     )
                     self._send_json(HTTPStatus.OK, payload)
                 else:
@@ -245,6 +388,20 @@ def make_handler(demo: Demo) -> type[BaseHTTPRequestHandler]:
                 super().log_message(format, *args)
 
     return Handler
+
+
+def _counts(text: str | None) -> dict[str, int] | None:
+    """The ``counts`` parameter, a JSON object of provider name to the
+    number of candidates to keep, or None."""
+    if not text:
+        return None
+    counts = json.loads(text)
+    if not isinstance(counts, dict) or not all(
+        isinstance(n, int) and not isinstance(n, bool) and n >= 1
+        for n in counts.values()
+    ):
+        raise ValueError("counts must map provider names to whole numbers >= 1")
+    return {str(name): n for name, n in counts.items()}
 
 
 def main(argv: list[str] | None = None) -> None:
