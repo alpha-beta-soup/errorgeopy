@@ -24,7 +24,13 @@ from numpy.typing import NDArray
 from pyproj import CRS, Transformer
 from rapidfuzz import fuzz, process
 from rapidfuzz.utils import default_process
-from shapely.geometry import Point
+from shapely.geometry import (
+    GeometryCollection,
+    MultiLineString,
+    MultiPolygon,
+    Point,
+    box,
+)
 from shapely.geometry.base import BaseGeometry
 
 WGS84 = CRS.from_epsg(4326)
@@ -119,6 +125,123 @@ def project(geom: Geometry, func: CoordinateTransform) -> Geometry:
     """
     result: Geometry = shapely.transform(geom, func, include_z=False)
     return result
+
+
+# --------------------------------------------------------------------------- #
+# The antimeridian
+# --------------------------------------------------------------------------- #
+
+_POLYGONAL = ("Polygon", "MultiPolygon")
+_LINEAR = ("LineString", "LinearRing", "MultiLineString")
+
+
+def unwrap_longitudes(geom: BaseGeometry, centre: float) -> BaseGeometry:
+    """``geom`` with each longitude more than 180° from ``centre`` moved by
+    360° towards it, so that a shape about ``centre`` is continuous in
+    longitude even where it crosses the 180° meridian (179.99 and -179.99
+    about 180 become 179.99 and 180.01). Returns ``geom`` itself when no
+    longitude moves.
+    """
+    coords = shapely.get_coordinates(geom)
+    if not len(coords) or not (np.abs(coords[:, 0] - centre) > 180).any():
+        return geom
+
+    def shift(xy: NDArray[np.float64]) -> NDArray[np.float64]:
+        lons = xy[:, 0].copy()
+        offset = lons - centre
+        lons[offset > 180] -= 360
+        lons[offset < -180] += 360
+        return np.column_stack([lons, xy[:, 1]])
+
+    return shapely.transform(geom, shift)
+
+
+def split_antimeridian(geom: BaseGeometry) -> BaseGeometry:
+    """Splits a polygon or line whose longitudes run past ±180 (as from
+    :func:`unwrap_longitudes`) at the 180° meridian, returning a
+    ``MultiPolygon`` or ``MultiLineString`` with every longitude from -180 to
+    180, as RFC 7946 (section 3.1.9) asks of GeoJSON. Points are put back in
+    range. ``geom`` itself if it lies within ±180 already.
+    """
+    minx, _, maxx, _ = geom.bounds
+    if geom.is_empty or (minx >= -180 and maxx <= 180):
+        return geom
+    if geom.geom_type in ("Point", "MultiPoint"):
+        return shapely.transform(
+            geom,
+            lambda xy: np.column_stack([(xy[:, 0] + 180) % 360 - 180, xy[:, 1]]),
+        )
+    kind = geom.geom_type
+    original = geom
+    if not geom.is_valid:
+        # A shape thousands of kilometres across, turned into longitude and
+        # latitude, can cross itself; repair it so that it can be cut.
+        geom = shapely.make_valid(geom)
+    parts: list[BaseGeometry] = []
+    for offset in (-360.0, 0.0, 360.0):  # the world west of -180, in range, east of 180
+        window = box(-180 + offset, -90, 180 + offset, 90)
+        piece = shapely.intersection(geom, window)
+        if piece.is_empty:
+            continue
+        if offset:
+            piece = shapely.transform(
+                piece,
+                lambda xy, offset=offset: np.column_stack(
+                    [np.clip(xy[:, 0] - offset, -180, 180), xy[:, 1]]
+                ),
+            )
+        parts.extend(shapely.get_parts(piece))
+    if kind in _POLYGONAL:
+        polygons = [p for p in parts if p.geom_type == "Polygon"]
+        if polygons:
+            return MultiPolygon(polygons)
+        # No area in longitude and latitude (answers along a parallel, say):
+        # what is left is a line.
+        lines = [p for p in parts if p.geom_type == "LineString"]
+        if lines:
+            return MultiLineString(lines)
+        return split_antimeridian(original.boundary)
+    if kind in _LINEAR:
+        return MultiLineString([p for p in parts if p.geom_type == "LineString"])
+    return GeometryCollection(parts)
+
+
+def antimeridian_safe(geom: BaseGeometry, centre: float) -> BaseGeometry:
+    """A shape about longitude ``centre``, turned back into WGS84, made
+    well-formed across the 180° meridian: split there into a
+    ``MultiPolygon`` or ``MultiLineString`` if it crosses (see
+    :func:`split_antimeridian`), and returned unchanged, the same object,
+    if it does not.
+    """
+    if geom.geom_type in ("Point", "MultiPoint"):
+        return split_antimeridian(geom)
+    return split_antimeridian(unwrap_longitudes(geom, centre))
+
+
+def rejoin_antimeridian(geom: BaseGeometry, centre: float) -> BaseGeometry:
+    """Undoes :func:`antimeridian_safe` for drawing on a web map that, like
+    Leaflet, takes longitudes past ±180: the parts are moved back next to
+    ``centre`` and joined into one continuous shape. ``geom`` itself when no
+    longitude moves.
+    """
+    shifted = unwrap_longitudes(geom, centre)
+    if shifted is geom:
+        return geom
+    if shifted.geom_type == "MultiPolygon":
+        return shapely.union_all(shapely.get_parts(shifted))
+    if shifted.geom_type == "MultiLineString":
+        return shapely.line_merge(shifted)
+    return shifted
+
+
+def unwrap_longitude(lon: float, centre: float) -> float:
+    """``lon`` moved by 360° towards ``centre`` if it is more than 180°
+    from it (as :func:`unwrap_longitudes`, for a single value)."""
+    if lon - centre > 180:
+        return lon - 360
+    if lon - centre < -180:
+        return lon + 360
+    return lon
 
 
 # --------------------------------------------------------------------------- #

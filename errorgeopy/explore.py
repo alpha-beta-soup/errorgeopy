@@ -26,6 +26,7 @@ from html import escape
 from typing import TYPE_CHECKING, Any, cast
 
 from geopy.point import Point as GeopyPoint
+from shapely.geometry.base import BaseGeometry
 
 from errorgeopy import _utils
 from errorgeopy.candidate import Candidate, CandidateCollection
@@ -116,7 +117,9 @@ def explore(
     - ``Candidates`` and ``Medoid``.
 
     The map is fitted to the candidates. An empty collection gives an empty
-    map.
+    map. Answers either side of the 180° meridian are drawn about their
+    mean longitude (at 180.01 rather than -179.99), and shapes the library
+    returns split there are drawn joined up.
 
     Args:
         collection: the result to draw.
@@ -151,6 +154,11 @@ def explore(
     colours, legend = _colours(collection, labels)
     distances, distance_from = _distances(collection)
     query_point = _query_point(collection)
+    # Leaflet takes longitudes past ±180, so answers either side of the 180°
+    # meridian are drawn about their mean longitude (179.99 and 180.01, not
+    # 179.99 and -179.99), and shapes split there are drawn joined up.
+    centre = collection._centre_longitude() if candidates else None
+    drawn_query = _shifted(query_point, centre)
 
     too_large: list[str] = []
     mbc_radius = collection.mbc_radius
@@ -161,6 +169,7 @@ def explore(
             m,
             "Bounding circle",
             collection.mbc,
+            centre,
             {
                 "color": "#666666",
                 "weight": 1.5,
@@ -174,6 +183,7 @@ def explore(
             m,
             "Convex hull",
             collection.convex_hull,
+            centre,
             {
                 "color": HULL_COLOUR,
                 "weight": 2,
@@ -191,6 +201,7 @@ def explore(
                 m,
                 "Ellipse (95%)",
                 shape,
+                centre,
                 {
                     "color": ELLIPSE_COLOUR,
                     "weight": 2,
@@ -215,6 +226,7 @@ def explore(
                 m,
                 "Medoid circle (75%)",
                 shape,
+                centre,
                 {
                     "color": MEDOID_COLOUR,
                     "weight": 1.5,
@@ -229,6 +241,10 @@ def explore(
             if candidate.bbox is None:
                 continue
             west, south, east, north = candidate.bbox
+            if centre is not None:
+                middle = (west + east) / 2
+                shift = _utils.unwrap_longitude(middle, centre) - middle
+                west, east = west + shift, east + shift
             folium.Rectangle(
                 bounds=[[south, west], [north, east]],
                 color=colour,
@@ -241,11 +257,11 @@ def explore(
                 ),
             ).add_to(group)
         group.add_to(m)
-    if query_point is not None:
+    if query_point is not None and drawn_query is not None:
         group = folium.FeatureGroup(name="Query")
         for candidate, colour, metres in zip(candidates, colours, distances):
             folium.PolyLine(  # type: ignore[no-untyped-call]
-                [query_point, _latlon(candidate)],
+                [drawn_query, _latlon(candidate, centre)],
                 color=colour,
                 weight=1.5,
                 dash_array="4 4",
@@ -253,7 +269,7 @@ def explore(
                 tooltip=f"{_metres(metres)} from the query point",
             ).add_to(group)
         folium.CircleMarker(
-            location=query_point,
+            location=drawn_query,
             radius=5,
             color=QUERY_COLOUR,
             weight=2,
@@ -270,7 +286,7 @@ def explore(
     ):
         label = None if labels is None else int(labels[index])
         folium.CircleMarker(
-            location=_latlon(candidate),
+            location=_latlon(candidate, centre),
             radius=7,
             color="white",
             weight=2,
@@ -288,7 +304,7 @@ def explore(
     if medoid is not None:
         ring = folium.FeatureGroup(name="Medoid")
         folium.CircleMarker(
-            location=_latlon(medoid),
+            location=_latlon(medoid, centre),
             radius=12,
             color=MEDOID_COLOUR,
             weight=2,
@@ -304,7 +320,7 @@ def explore(
         ).add_to(m)
 
     if own_map:
-        _fit(m, [_latlon(c) for c in candidates], query_point)
+        _fit(m, [_latlon(c, centre) for c in candidates], drawn_query)
         folium.LayerControl(collapsed=False).add_to(m)
         _root(m).html.add_child(
             folium.Element(_legend(legend, medoid is not None, query_point))
@@ -324,8 +340,21 @@ def _root(m: folium.Map) -> Any:
     return cast(Any, m.get_root())
 
 
-def _latlon(candidate: Candidate) -> LatLon:
-    return (candidate.point.latitude, candidate.point.longitude)
+def _latlon(candidate: Candidate, centre: float | None = None) -> LatLon:
+    """Where to draw the candidate: its latitude and longitude, the
+    longitude moved by 360° if that puts it nearer ``centre``."""
+    longitude = candidate.point.longitude
+    if centre is not None:
+        longitude = _utils.unwrap_longitude(longitude, centre)
+    return (candidate.point.latitude, longitude)
+
+
+def _shifted(latlon: LatLon | None, centre: float | None) -> LatLon | None:
+    """``latlon`` with its longitude moved by 360° if that puts it nearer
+    ``centre`` (see :func:`errorgeopy._utils.unwrap_longitude`)."""
+    if latlon is None or centre is None:
+        return latlon
+    return (latlon[0], _utils.unwrap_longitude(latlon[1], centre))
 
 
 def _colours(
@@ -398,10 +427,15 @@ def _popup(
 def _geometry_layer(
     m: folium.Map,
     name: str,
-    geometry: Any,
+    geometry: BaseGeometry,
+    centre: float | None,
     style: dict[str, str | float | bool],
     tooltip: str | None = None,
 ) -> None:
+    """Draws ``geometry`` as a layer; a shape split at the 180° meridian is
+    joined up again about longitude ``centre`` first."""
+    if centre is not None:
+        geometry = _utils.rejoin_antimeridian(geometry, centre)
     group = folium.FeatureGroup(name=name)
     folium.GeoJson(
         geometry.__geo_interface__,
