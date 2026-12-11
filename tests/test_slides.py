@@ -192,8 +192,8 @@ def test_batch_slide(slides: ModuleType, demo: Any) -> None:
     text = " ".join(payload["conclusions"])
     assert "D was the odd one out most often: 3 times in 3 comparable queries" in text
     assert "C found nothing for 1 of 3 queries." in text
-    assert "3 of 3 queries would go to a person" in text
-    assert "3 queries is a small sample" in payload["caveat"]
+    assert "3 of 3 queries met a flag condition" in text
+    assert "come from 3 queries" in payload["caveat"]
 
 
 def test_conclusions_hold_back(slides: ModuleType, demo: Any) -> None:
@@ -299,7 +299,7 @@ def test_conclusions_name_ties_and_shared_data(slides: ModuleType) -> None:
     )
     payload = slides.batch_slide(slides.Demo(pool), ["one", "two"], [])
     text = " ".join(payload["conclusions"])
-    assert "E's and F's first choices sat closest to the consensus" in text
-    assert "G's sat furthest" in text
-    assert "E and F usually gave the same point" in text
+    assert "E's and F's first choices were closest to the medoid" in text
+    assert "G's were furthest" in text
+    assert "E and F usually returned the same point" in text
     assert "G was the odd one out most often: 2 times in 2 comparable" in text

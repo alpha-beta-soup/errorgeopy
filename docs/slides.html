@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>errorgeopy: geocoding in a disagreeing world</title>
+<title>errorgeopy</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <link rel="stylesheet" href="slides.css">
@@ -18,8 +18,8 @@
       <div class="kicker">Python · geopy · several providers at once</div>
       <h1>errorgeopy</h1>
       <div class="tag">Geocoding in a disagreeing world</div>
-      <p class="lede">Ask several geocoders the same question, keep every answer, and measure how much they disagree.</p>
-      <p class="muted small">Every example in this deck runs live against <span id="title-providers">the free providers</span>. Use the arrow keys, or the buttons below.</p>
+      <p class="lede">Geocode with several providers and measure how much their answers disagree.</p>
+      <p class="muted small">The examples query <span id="title-providers">the free providers</span> live. The arrow keys move between slides.</p>
     </div>
     <svg viewBox="0 0 400 320" aria-hidden="true">
       <circle cx="205" cy="160" r="122" fill="none" stroke="#0d6b6b" stroke-width="1.5" stroke-dasharray="5 5"/>
@@ -41,16 +41,16 @@
 
 <!-- 2 -->
 <section class="slide" data-title="The problem">
-  <header><div class="kicker">The problem</div><h2>A geocode is a guess that looks like a fact</h2></header>
+  <header><div class="kicker">The problem</div><h2>A single geocode has no error bar</h2></header>
   <div class="body concept">
     <div>
-      <p class="lede">An address string goes in and a point comes out: two numbers to eight decimal places. Nothing in those numbers says how sure the geocoder was.</p>
+      <p class="lede">An address goes in and a coordinate pair comes out. The coordinates don't say how confident the geocoder was.</p>
       <ul class="points">
-        <li>Different providers read the same string differently: a building, the street it is on, the suburb's centre, or a namesake on another continent.</li>
-        <li>Each provider has its own data, its own parser and its own idea of a match.</li>
-        <li>With one geocoder, everything downstream (a distance, a catchment, a map, a model) inherits a point with no error bar, and cannot tell a rooftop from a guess.</li>
+        <li>Providers often resolve the same string to different places, for example a building for one and the middle of the street for another.</li>
+        <li>They use different data and different matching rules.</li>
+        <li>Anything computed from a single geocoder's point, such as a distance or a catchment, has no way to account for that uncertainty.</li>
       </ul>
-      <p class="muted">The disagreement between providers is information. A single geocoder throws it away.</p>
+      <p class="muted">Comparing several providers gives an estimate of the uncertainty, which a single provider can't supply.</p>
     </div>
     <svg viewBox="0 0 520 380" role="img" aria-label="One address, one geocoder, one confident point; the same address with three providers gives three points">
       <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a9099"/></marker></defs>
@@ -63,7 +63,7 @@
         <line x1="296" y1="52" x2="340" y2="52" stroke="#8a9099" marker-end="url(#arr)"/>
         <circle cx="356" cy="52" r="8" fill="#0072B2" stroke="#fff" stroke-width="2"/>
         <text x="372" y="49" font-family="ui-monospace, monospace" font-size="11">-41.20912, 174.90801</text>
-        <text x="372" y="65" fill="#5f6670" font-size="11.5">looks exact; is it?</text>
+        <text x="372" y="65" fill="#5f6670" font-size="11.5">no indication of accuracy</text>
 
         <text x="0" y="128" font-weight="600" fill="#5f6670" font-size="12">SEVERAL PROVIDERS</text>
         <rect x="0" y="210" width="150" height="40" rx="5" fill="#fffdf8" stroke="#ddd7ca"/>
@@ -80,8 +80,8 @@
         <circle cx="392" cy="270" r="8" fill="#0072B2" stroke="#fff" stroke-width="2"/>
         <circle cx="446" cy="222" r="8" fill="#D55E00" stroke="#fff" stroke-width="2"/>
         <circle cx="470" cy="190" r="8" fill="#009E73" stroke="#fff" stroke-width="2"/>
-        <text x="428" y="352" text-anchor="middle" fill="#5f6670" font-size="11.5">three answers, kilometres apart:</text>
-        <text x="428" y="368" text-anchor="middle" fill="#0d6b6b" font-size="11.5" font-weight="600">the spread is the uncertainty</text>
+        <text x="428" y="352" text-anchor="middle" fill="#5f6670" font-size="11.5">three answers, kilometres apart</text>
+        <text x="428" y="368" text-anchor="middle" fill="#0d6b6b" font-size="11.5" font-weight="600">their spread estimates the uncertainty</text>
       </g>
     </svg>
   </div>
@@ -89,7 +89,7 @@
 
 <!-- 3 -->
 <section class="slide" data-title="The idea">
-  <header><div class="kicker">The idea</div><h2>Treat the answers as a sample, and measure the spread</h2></header>
+  <header><div class="kicker">The idea</div><h2>Treat the answers as a sample and measure their spread</h2></header>
   <div class="body">
     <div class="steps">
       <div class="step"><b>1. Ask several</b>Run one query against a pool of providers through geopy: the free, keyless defaults or your own keyed ones. Each provider may give several ranked answers.</div>
@@ -99,12 +99,12 @@
     <blockquote class="pull">Measure providers, don't correct them.</blockquote>
     <div class="concept" style="gap:2em">
       <ul class="points">
-        <li>No provider is taken as the truth, and none is overruled: the result reports what they said and how much they agree.</li>
-        <li>No clean-up of what providers return: "St" and "Street" stay different words, because how they write an address is part of what is measured.</li>
+        <li>The result keeps every provider's answer and reports how far they agree. None is treated as correct.</li>
+        <li>Provider output isn't normalised: "St" and "Street" count as different words, because variation in how addresses are written is one of the things being measured.</li>
       </ul>
       <ul class="points">
-        <li>The measures are descriptive: a provider that stands alone may be the one that is right.</li>
-        <li>You decide what to do with a disagreement: accept, re-ask, or send it to a person.</li>
+        <li>The measures describe disagreement. An outlying provider may still be the correct one.</li>
+        <li>What to do about a disagreement is up to you, for example having someone check the query.</li>
       </ul>
     </div>
   </div>
@@ -115,7 +115,7 @@
   <header><div class="kicker">Simplest example</div><h2>One query, every answer</h2></header>
   <div class="body split">
     <div class="side">
-      <p class="lede">Each provider returns its own ranked list. Every answer is a candidate, coloured here by provider; rank 0 is each provider's first choice.</p>
+      <p class="lede">Each provider returns a ranked list of answers. Each answer is a candidate, coloured by provider; rank 0 is the provider's first choice.</p>
       <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
       <div class="chips" data-suggest="10 Downing Street, London|Brandenburger Tor, Berlin|Petone|Victoria Street"></div>
       <div class="status"></div>
@@ -131,10 +131,10 @@
 
 <!-- 5 -->
 <section class="slide" data-title="Where is it?" data-kind="where">
-  <header><div class="kicker">Where is it, really?</div><h2>A representative answer, and how far the rest stray</h2></header>
+  <header><div class="kicker">Locating the result</div><h2>A representative answer and the spread around it</h2></header>
   <div class="body split">
     <div class="side">
-      <p class="lede">The <b>medoid</b> is the answer with the least total distance to the others: a real answer from a real provider. <b>Central</b>, nearest the centroid, can be a stray between groups. The <b>minimum bounding circle</b> holds every answer; <b>agreement(d)</b> is the share within <i>d</i> metres of the medoid.</p>
+      <p class="lede">The <b>medoid</b> is the answer with the least total distance to the others, so it is always one of the actual answers. <b>central</b> is the answer nearest the centroid, which can fall between two groups. The <b>minimum bounding circle</b> holds every answer; <b>agreement(d)</b> is the share within <i>d</i> metres of the medoid.</p>
       <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
       <div class="chips" data-suggest="High Street, Lower Hutt|Main Street|Petone|Brandenburger Tor, Berlin"></div>
       <div class="slider"><label for="where-d">agreement distance <i>d</i></label><output></output><input id="where-d" type="range" min="0" max="100" step="1"></div>
@@ -151,10 +151,10 @@
 
 <!-- 6 -->
 <section class="slide" data-title="Views" data-kind="views">
-  <header><div class="kicker">Views</div><h2>Narrow the answers, and the picture changes</h2></header>
+  <header><div class="kicker">Views</div><h2>Filtering the answers</h2></header>
   <div class="body split">
     <div class="side">
-      <p class="lede">Every filter returns a result of the same kind, so filters compose and every measure works on what is left. First choices give each provider one vote; precision filters compare like with like. Click a row to map that view.</p>
+      <p class="lede">Filters return a result of the same type, so they can be chained and any measure applied to the output. <code>first_choices()</code> keeps one answer per provider; precision filters keep answers of comparable precision. Click a row to map that view.</p>
       <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
       <div class="chips" data-suggest="Petone|High Street, Lower Hutt|Springfield"></div>
       <div class="status"></div>
@@ -172,7 +172,7 @@
   <header><div class="kicker">When providers split</div><h2>Clusters: groups of answers that agree</h2></header>
   <div class="body split">
     <div class="side">
-      <p class="lede">An ambiguous query has no single answer. DBSCAN groups the candidates within <i>epsilon</i> metres of each other; each cluster has its own medoid, a representative answer per group. Colours here are clusters, not providers.</p>
+      <p class="lede">An ambiguous query can match several places. DBSCAN groups candidates within <i>epsilon</i> metres of each other, and each cluster has its own medoid. On this map, colour shows the cluster.</p>
       <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
       <div class="chips" data-suggest="Springfield|High Street, Lower Hutt|Richmond|Victoria"></div>
       <div class="slider"><label for="clusters-e">neighbourhood <i>epsilon</i></label><output></output><input id="clusters-e" type="range" min="0" max="100" step="1"></div>
@@ -192,7 +192,7 @@
   <header><div class="kicker">Who disagrees, and who answered</div><h2>Contradiction, dissent and the odd one out</h2></header>
   <div class="body split">
     <div class="side">
-      <p class="lede"><b>Contradiction</b> is the share of pairs further apart than both providers' claimed precision allows. <b>Dissent</b> leaves each provider out in turn and asks how much the rest tighten. Measured on first choices, so each provider counts once.</p>
+      <p class="lede"><b>Contradiction</b> is the share of pairs further apart than both providers' claimed precision allows. <b>Dissent</b> measures how much the remaining answers tighten when each provider is left out in turn. Measured on first choices, so each provider counts once.</p>
       <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
       <div class="chips" data-suggest="Victoria|Hamilton|Richmond|Petone|Wellington"></div>
       <div class="status"></div>
@@ -211,7 +211,7 @@
   <header><div class="kicker">Reverse geocoding</div><h2>A point in, address strings out</h2></header>
   <div class="body split">
     <div class="side">
-      <p class="lede">Each provider names the point its own way. The <b>consensus</b> is the most typical wording; <b>similarity</b> is how alike the wordings are. <b>extract(expectation)</b> ranks the answers against an address you expected. Click the map to choose a point.</p>
+      <p class="lede">Providers describe the same point with different address strings. The <b>consensus</b> is the wording most similar to the others; <b>similarity</b> is how alike the wordings are. <b>extract(expectation)</b> ranks the answers against an address you expected. Click the map to choose a point.</p>
       <form class="query">
         <input type="text" name="point" aria-label="Latitude, longitude" style="flex:0 1 13em">
         <input type="text" name="expect" aria-label="Expected address" placeholder="expected address">
@@ -234,7 +234,7 @@
   <header><div class="kicker">Address parts</div><h2>Agreement on each part of the address</h2></header>
   <div class="body split">
     <div class="side">
-      <p class="lede">Providers report the parts of an address (house number, street, suburb, city, region, postcode, country) in their own structures; errorgeopy reads them into one set of keys. Comparing part by part means a shared word in different parts never counts as agreement. Each provider's first choice here.</p>
+      <p class="lede">Providers report the parts of an address (house number, street, suburb, city, region, postcode, country) in their own structures; errorgeopy reads them into one set of keys. Comparing part by part means a shared word in different parts never counts as agreement. This slide uses each provider's first choice.</p>
       <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
       <div class="chips" data-suggest="2A Tory Street, Petone|10 Downing Street, London|Marienplatz, München|350 Fifth Avenue, New York"></div>
       <div class="status"></div>
@@ -252,7 +252,7 @@
   <header><div class="kicker">Bulk</div><h2>Across a batch: how each provider fares</h2></header>
   <div class="body split">
     <div class="side">
-      <p class="lede">One query says which providers disagree about one place; a batch says which to look at for your addresses. <code>batch_report()</code> measures each provider's first choice against the medoid of the first choices, query by query.</p>
+      <p class="lede">Over many queries, patterns show up in how each provider compares with the others. <code>batch_report()</code> measures each provider's first choice against the medoid of the first choices, query by query.</p>
       <form class="query column">
         <label class="field" for="batch-q">queries, one per line</label>
         <textarea id="batch-q" name="queries" rows="8"></textarea>
@@ -273,7 +273,7 @@
 
 <!-- 12 -->
 <section class="slide" data-title="What the batch says" data-kind="conclusions">
-  <header><div class="kicker">Conclusions from the batch</div><h2>What this batch says, and what it doesn't</h2></header>
+  <header><div class="kicker">Summary</div><h2>Conclusions from this batch</h2></header>
   <div class="body" style="overflow-y:auto">
     <div class="status"></div>
     <ol class="conclusions"></ol>
@@ -297,7 +297,7 @@ pip install "errorgeopy[geopandas]"  <span class="c"># GeoDataFrames</span></pre
     <div>
       <h3>Command line</h3>
       <pre class="code cli"></pre>
-      <p class="small muted" style="margin-top:0.6em"><code>--flag</code> writes only the queries that need a person; <code>--format report</code> prints the per-provider table and the pairwise medians from <code>batch_report()</code>.</p>
+      <p class="small muted" style="margin-top:0.6em"><code>--flag</code> writes only the queries that meet a condition; <code>--format report</code> prints the per-provider table and the pairwise medians from <code>batch_report()</code>.</p>
     </div>
     <div>
       <h3>See more</h3>
@@ -305,7 +305,7 @@ pip install "errorgeopy[geopandas]"  <span class="c"># GeoDataFrames</span></pre
         <li><code>python docs/demo.py</code>: an interactive map with every measure, sliders and a clustering tree.</li>
         <li><code>python docs/slides.py</code>: this deck. <code>--config</code> for your own providers, <code>--cache</code> to keep responses.</li>
         <li>README: precision, confidence, bounding boxes, hierarchical clustering, caching, rate limits and async use.</li>
-        <li>Mind each provider's terms: Nominatim asks for one request a second and a real user agent; the pool applies both.</li>
+        <li>Check each provider's terms of use. Nominatim allows one request per second and requires an identifying user agent; the pool handles both.</li>
       </ul>
     </div>
   </div>

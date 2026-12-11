@@ -414,7 +414,7 @@ handlers.dissent = (slide) => {
     const lost = [...(data.no_match || []).map((p) => `<tr class="dim"><td>${dot(p)}${esc(p)} <span class="badge">no match</span></td><td colspan="3"></td></tr>`),
       ...(data.failed || []).map((p) => `<tr class="dim"><td>${dot(p)}${esc(p)} <span class="badge warn">failed</span></td><td colspan="3"></td></tr>`)].join("");
     slide.querySelector(".table").innerHTML = `<table><thead><tr><th>left out</th><th class="num">circle shrinks by</th><th class="num">agreement(${distance}) gain</th><th class="num">contradiction drop</th></tr></thead><tbody>${rows}${lost}</tbody></table>
-      <p class="small muted" style="margin:.5em .7em">Positive means the others agree better without that provider. Large markers are first choices; faint ones the rest.</p>`;
+      <p class="small muted" style="margin:.5em .7em">A positive value means the other providers agree more closely without this one. Large markers are first choices; faint markers are the other answers.</p>`;
     setCode(slide.querySelector(".code"), [
       `result = pool.geocode(${py(q)})`,
       "first = result.first_choices()  # one vote each",

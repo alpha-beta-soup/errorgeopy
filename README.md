@@ -116,7 +116,7 @@ It needs nothing beyond the package: the server is the standard library's, and t
 
 ### Slides
 
-A slide deck walks through the library, from the problem to a batch report, with every example running live: each example slide has a default query, point or list of queries and an input to change it, shows the Python that produces what is on screen, and the conclusions slide writes hedged sentences from the batch it has just run. It uses the demo's server and the same options (`--config`, `--cache`); arrow keys move between slides, and the slide number is in the address.
+A slide deck introduces the library, starting with the problem and ending with a batch report. The examples run live. Each example slide has a default query, point or list of queries that can be changed, and shows the Python that produces the result. The final slides summarise the batch that was just run. It uses the demo's server and the same options (`--config`, `--cache`); arrow keys move between slides, and the slide number is in the address.
 
 ```sh
 python docs/slides.py                     # opens http://127.0.0.1:8766/

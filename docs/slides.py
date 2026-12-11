@@ -539,10 +539,10 @@ def _possessive(reports: Sequence[ProviderReport]) -> str:
 def caveat(report: BatchReport) -> str:
     """The warning that goes with every conclusion."""
     return (
-        f"{report.results} quer{'y' if report.results == 1 else 'ies'} is a small "
-        "sample, and the reference is the providers' own consensus, not ground "
-        "truth: these sentences describe this batch, not the providers in "
-        "general. A provider can be alone and right."
+        f"These figures come from {report.results} "
+        f"quer{'y' if report.results == 1 else 'ies'} and are measured against the "
+        "providers' consensus, which may itself be wrong. They describe this "
+        "batch only."
     )
 
 
@@ -562,27 +562,25 @@ def conclusions(report: BatchReport, rows: Sequence[Mapping[str, Any]]) -> list[
         worst = [p for p in measured if p.median_distance == high]
         if low != high:
             said.append(
-                f"In this batch, {_possessive(best)} first choice"
-                f"{'s' if len(best) > 1 else ''} sat closest to "
-                f"the consensus: a median of {metres(low)} from the medoid of the "
-                f"first choices, over {best[0].compared} of {n} queries; "
-                f"{_possessive(worst)} sat furthest, at a median of {metres(high)}."
+                f"{_possessive(best)} first choices were closest to the medoid "
+                f"(median {metres(low)}, over {best[0].compared} of {n} queries); "
+                f"{_possessive(worst)} were furthest (median {metres(high)})."
             )
         else:
             said.append(
-                "The providers sat at the same median distance from the consensus "
-                f"({metres(low)}), so the medians do not separate them."
+                "All providers had the same median distance from the medoid "
+                f"({metres(low)})."
             )
         tail = max(measured, key=lambda p: p.p90_distance or 0.0)
         if tail.p90_distance is not None and tail.p90_distance >= 1000:
             said.append(
-                f"When {tail.provider} was off, it tended to be well off: its 90th "
-                f"percentile distance from the medoid was {metres(tail.p90_distance)}."
+                f"{tail.provider} had the largest 90th-percentile distance from "
+                f"the medoid: {metres(tail.p90_distance)}."
             )
     elif report.providers:
         said.append(
             "Too few queries had first choices from three or more providers to "
-            "say who sits closest to the consensus."
+            "compare distances from the medoid."
         )
     compared = [p for p in report.providers.values() if p.compared]
     odd = [p for p in compared if p.odd_one_out]
@@ -594,14 +592,10 @@ def conclusions(report: BatchReport, rows: Sequence[Mapping[str, Any]]) -> list[
             f"{names} {'was' if len(leaders) == 1 else 'were each'} the odd one out "
             f"most often: {most} time{'s' if most != 1 else ''} in "
             f"{leaders[0].compared} comparable quer"
-            f"{'y' if leaders[0].compared == 1 else 'ies'}. "
-            "Worth a look, not a verdict."
+            f"{'y' if leaders[0].compared == 1 else 'ies'}."
         )
     elif compared:
-        said.append(
-            "No provider stood out as the odd one out in any query: when they "
-            "disagreed, it was not one against the rest."
-        )
+        said.append("No provider was the odd one out in any query.")
     for p in report.providers.values():
         if p.asked and p.no_match:
             said.append(
@@ -610,8 +604,8 @@ def conclusions(report: BatchReport, rows: Sequence[Mapping[str, Any]]) -> list[
             )
         if p.asked and p.failed:
             said.append(
-                f"{p.provider} failed on {p.failed} of {p.asked} "
-                f"quer{'y' if p.asked == 1 else 'ies'} (an error, not a no-match)."
+                f"{p.provider} returned an error for {p.failed} of {p.asked} "
+                f"quer{'y' if p.asked == 1 else 'ies'}."
             )
     pairs = [pair for pair in report.pairs.values() if pair.shared >= 2]
     if len(pairs) >= 2:
@@ -619,18 +613,18 @@ def conclusions(report: BatchReport, rows: Sequence[Mapping[str, Any]]) -> list[
         far = max(pairs, key=lambda pair: pair.median_distance)
         if close is not far:
             said.append(
-                f"{close.first} and {close.second} agreed most closely with each "
-                f"other (median {metres(close.median_distance)} apart over "
+                f"{close.first} and {close.second} agreed most closely "
+                f"(median {metres(close.median_distance)} apart over "
                 f"{close.shared} queries); {far.first} and {far.second} least "
                 f"(median {metres(far.median_distance)})."
             )
     for pair in pairs:
         if pair.median_distance < 1 and len(report.providers) >= 3:
             said.append(
-                f"{pair.first} and {pair.second} usually gave the same point (a "
-                f"median of {metres(pair.median_distance)} apart), which suggests "
-                "they draw on the same data: their agreement is not independent "
-                "confirmation, and with few providers it can decide the medoid."
+                f"{pair.first} and {pair.second} usually returned the same point "
+                f"(median {metres(pair.median_distance)} apart), probably because "
+                "they use the same underlying data. Their agreement therefore isn't "
+                "independent, and with few providers it can determine the medoid."
             )
     flagged = [row for row in rows if row["flags"]]
     if rows:
@@ -640,8 +634,8 @@ def conclusions(report: BatchReport, rows: Sequence[Mapping[str, Any]]) -> list[
             )
             more = f" and {len(flagged) - 4} more" if len(flagged) > 4 else ""
             said.append(
-                f"{len(flagged)} of {len(rows)} queries would go to a person to "
-                f"check: {listed}{more}."
+                f"{len(flagged)} of {len(rows)} queries met a flag condition: "
+                f"{listed}{more}."
             )
         else:
             said.append(f"None of the {len(rows)} queries met a flag condition.")
