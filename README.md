@@ -151,6 +151,27 @@ result.first_choices(Precision.LOCALITY).agreement(500)  # 0.62; its suburb
 
 The same holds for reverse geocoding: `dedupe()`, `by_provider()`, `first_choices()`, `at_least()`, `at_most()`, `exactly()` and `confident()` all return a `ReverseGeocode`, so `result.dedupe().extract(...)` and `result.at_least(Precision.POINT).addresses` both work.
 
+### Who answered
+
+A provider that finds nothing, or fails and is skipped, adds no candidates, so a query that only one of five providers answered can still score perfect agreement. Every result records which providers were asked, in pool order, and how each responded:
+
+```python
+result.asked  # ['Nominatim', 'ArcGIS', 'Photon', 'GeocodeEarth', 'OpenCage']
+result.answered  # ['ArcGIS']: returned at least one candidate
+result.no_match  # ['Nominatim', 'Photon', 'OpenCage']
+result.failed  # ['GeocodeEarth']: raised an error and was skipped
+result.response_rate  # 0.2, len(answered) / len(asked)
+result.agreement(100)  # 1.0, from one provider agreeing with itself
+
+# These describe the query as sent, so views keep them; providers follows the view.
+street = result.at_least(Precision.STREET)
+street.providers  # the providers with an answer left after the filter
+street.no_match  # unchanged: a provider filtered out is not "no match"
+len(street.providers) / len(street.asked)  # the share the view still represents
+```
+
+A cached "no match" counts as no match. Failures are not cached, so a provider that fails is asked again next time. A collection built by hand has `asked`, `answered`, `no_match`, `failed` and `response_rate` of None unless it is given `asked=` (and optionally `no_match=` and `failed=`). When `asked` is known, `to_geojson()` adds `asked`, `answered`, `no_match` and `failed` as members of the FeatureCollection.
+
 ### Match precision
 
 Providers describe how precisely they matched a query in their own terms: ArcGIS has an `Addr_type`, Google a `location_type`, Nominatim a `place_rank`, Photon a `type`. errorgeopy reads these into one ordered scale, `Precision`, so that a suburb centroid is never mistaken for a rooftop:
@@ -462,7 +483,7 @@ In a batch each provider sends one request at a time by default. `concurrency` k
 
 ### Caching
 
-`GeocoderPool(cache=...)` names a SQLite file (or an `errorgeopy.Cache`) in which providers' answers are kept, keyed by provider, configuration, method, arguments and query, so re-running a batch, or geocoding the same address again next week, sends no requests. "No match" is cached; failures are not. `Cache(path, max_age=...)` expires old entries, since providers' answers do change over time.
+`GeocoderPool(cache=...)` names a SQLite file (or an `errorgeopy.Cache`) in which providers' answers are kept, keyed by provider, configuration, method, arguments and query, so re-running a batch, or geocoding the same address again next week, sends no requests. "No match" is cached, and a cached "no match" is reported as one in `no_match`; failures are not cached. `Cache(path, max_age=...)` expires old entries, since providers' answers do change over time.
 
 Providers differ in what they let you keep. A `cache` setting per provider says what the cache may store of its answers: `full` (the default), `point` (coordinates only, so a cached candidate has no address, precision, confidence, components or box) or `off`, optionally with a `max_age` in seconds. Under `point`, an answer is complete when it is fetched and bare when it comes back from the cache, so the same query can measure differently on a second run: precision filters, `contradiction()` and component agreement see that provider's answers as unknown. The defaults follow the providers' published terms: ArcGIS forbids storing results unless the request pays for storage, so it is `off`; Google allows coordinates for 30 days, so it is `point` with a `max_age`; Mapbox forbids caching results from the temporary endpoint geopy uses, so it is `off`; HERE allows results for 30 days, so it is `full` with a `max_age`; Nominatim asks that results be cached. Check the terms of each provider you use before keeping a cache on disk, and override the default when your licence differs:
 
@@ -508,7 +529,7 @@ async def check(address: str) -> float | None:
 
 ## Command line
 
-The same from the shell. `errorgeopy geocode` and `errorgeopy reverse` take queries on the command line, from a CSV file, or one per line from standard input (`--input -`), run them through the pool in order, and write text to read, GeoJSON (every candidate as a Feature with its query and cluster label), CSV (one row per candidate) or a summary (one CSV row per query: candidates, providers, agreement, bounding radius, clusters, natural cut distance and medoid; for reverse geocoding, similarity, the nearest answer and the consensus instead).
+The same from the shell. `errorgeopy geocode` and `errorgeopy reverse` take queries on the command line, from a CSV file, or one per line from standard input (`--input -`), run them through the pool in order, and write text to read, GeoJSON (every candidate as a Feature with its query and cluster label), CSV (one row per candidate) or a summary (one CSV row per query: candidates, providers, the providers asked, how many answered and which found no match or failed, agreement, bounding radius, clusters, natural cut distance and medoid; for reverse geocoding, similarity, the nearest answer and the consensus instead).
 
 `--precision` (exactly), `--at-least`, `--at-most` and `--confident` narrow the candidates as the Python views do, and `--first` then keeps each provider's best-ranked answer that is left: `--first --precision locality` is `first_choices(Precision.LOCALITY)`. `--distance` sets the agreement distance and `--epsilon` the DBSCAN neighbourhood, both in metres and 1000 by default.
 
@@ -522,7 +543,7 @@ errorgeopy reverse --input points.csv --columns lat,lon --format csv
 errorgeopy geocode --help
 ```
 
-Providers that fail are skipped with a warning on standard error, or stop the run with `--fail`. `python -m errorgeopy` runs the same command.
+Text output starts each query with a line such as `3 of 5 providers answered (no match: Photon; failed: OpenCage)`. Providers that fail are skipped with a warning on standard error, or stop the run with `--fail`. `python -m errorgeopy` runs the same command.
 
 ## Why?
 

@@ -254,8 +254,15 @@ class GeocodeClusters(Generic[C]):
     @property
     def __geo_interface__(self) -> dict[str, Any]:
         """A GeoJSON FeatureCollection of the candidates, each carrying its
-        cluster label."""
-        return {"type": "FeatureCollection", "features": self.features()}
+        cluster label, with the clustered collection's ``asked``,
+        ``answered``, ``no_match`` and ``failed`` members when known (see
+        :meth:`CandidateCollection.__geo_interface__
+        <errorgeopy.CandidateCollection>`)."""
+        return {
+            "type": "FeatureCollection",
+            "features": self.features(),
+            **self._geocode._response_members(),
+        }
 
     def to_geojson(self, **kwargs: Any) -> str:
         """The labelled candidates as a GeoJSON FeatureCollection string.

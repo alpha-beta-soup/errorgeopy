@@ -219,3 +219,118 @@ def test_nested() -> None:
     assert _utils.nested(raw, "a", "x", "c") is None
     assert _utils.nested(raw, "s", "c") is None
     assert _utils.nested(raw) is raw
+
+
+# --------------------------------------------------------------------------- #
+# Which providers were asked, and how each responded
+# --------------------------------------------------------------------------- #
+
+
+def _silent_providers() -> Geocode:
+    """A answered twice (one a street, one a locality), B once, C found no
+    match and D failed."""
+    from dataclasses import replace
+
+    a0 = replace(make_candidate("a", -41.2, 174.9, "A", 0), precision=Precision.STREET)
+    a1 = replace(
+        make_candidate("a1", -41.3, 174.9, "A", 1), precision=Precision.LOCALITY
+    )
+    b0 = replace(
+        make_candidate("b", -41.2001, 174.9, "B", 0), precision=Precision.LOCALITY
+    )
+    return Geocode([a0, a1, b0], query="q", asked=["A", "B", "C", "D"], failed=["D"])
+
+
+def test_responses_unknown_by_default(high_street):
+    for coll in (Geocode(high_street), ReverseGeocode(high_street), Geocode()):
+        assert coll.asked is None
+        assert coll.answered is None
+        assert coll.no_match is None
+        assert coll.failed is None
+        assert coll.response_rate is None
+        assert coll.first_choices().asked is None
+        assert "asked" not in coll.__geo_interface__
+
+
+def test_responses_recorded():
+    g = _silent_providers()
+    assert g.asked == ["A", "B", "C", "D"]
+    assert g.answered == ["A", "B"]
+    assert g.no_match == ["C"], "inferred: asked, no candidate, not failed"
+    assert g.failed == ["D"]
+    assert g.response_rate == 0.5
+    assert g.providers == ["A", "B"]
+    asked = g.asked
+    assert asked is not None
+    asked.append("E")
+    assert g.asked == ["A", "B", "C", "D"], "a copy"
+    # given out of order, kept in the order asked
+    again = Geocode(asked=["A", "B", "C"], no_match=["C", "A"], failed=["B"])
+    assert again.no_match == ["A", "C"] and again.answered == []
+    assert again.response_rate == 0.0
+    assert Geocode(asked=[]).response_rate is None
+
+
+def test_views_keep_the_providers_asked():
+    g = _silent_providers()
+    views = [
+        g.by_provider("B"),
+        g.first_choices(),
+        g.first_choices(Precision.LOCALITY),
+        g.at_least(Precision.STREET),
+        g.at_most(Precision.LOCALITY),
+        g.exactly(Precision.POINT),
+        g.confident(0.9),
+        g.clusters().noise,
+        *(cluster.members for cluster in g.clusters()),
+        *(cluster.members for cluster in g.clusters("hierarchical", distance=1)),
+    ]
+    for view in views:
+        assert view.query == "q"
+        assert view.asked == ["A", "B", "C", "D"]
+        assert view.answered == ["A", "B"]
+        assert view.no_match == ["C"]
+        assert view.failed == ["D"]
+        assert view.response_rate == 0.5
+    # B's only answer is filtered out: B is missing from the view's
+    # providers but answered the query; it is not "no match".
+    street = g.at_least(Precision.STREET)
+    assert street.providers == ["A"]
+    assert "B" not in (street.no_match or [])
+    assert ReverseGeocode(list(g), asked=["A", "B", "C"]).dedupe().no_match == ["C"]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error"),
+    [
+        ({"no_match": ["C"]}, ValueError),
+        ({"failed": ["C"]}, ValueError),
+        ({"asked": ["A"]}, ValueError),  # candidates from B, not asked
+        ({"asked": ["A", "B"], "no_match": ["B"]}, ValueError),
+        ({"asked": ["A", "B"], "failed": ["A"]}, ValueError),
+        ({"asked": ["A", "B", "C"], "no_match": ["C"], "failed": ["C"]}, ValueError),
+        ({"asked": ["A", "B"], "no_match": ["Z"]}, ValueError),
+        ({"asked": ["A", "B", "A"]}, ValueError),
+        ({"asked": "AB"}, TypeError),
+        ({"asked": ["A", "B", ""]}, TypeError),
+    ],
+)
+def test_responses_are_checked(kwargs, error):
+    candidates = [make_candidate("a", 0, 0, "A"), make_candidate("b", 0, 0, "B")]
+    with pytest.raises(error):
+        Geocode(candidates, **kwargs)
+
+
+def test_responses_in_geojson():
+    g = _silent_providers()
+    members = {
+        "asked": ["A", "B", "C", "D"],
+        "answered": ["A", "B"],
+        "no_match": ["C"],
+        "failed": ["D"],
+    }
+    fc = g.at_least(Precision.STREET).__geo_interface__
+    assert {k: fc[k] for k in members} == members
+    assert len(fc["features"]) == 1
+    clustered = json.loads(g.clusters().to_geojson())
+    assert {k: clustered[k] for k in members} == members

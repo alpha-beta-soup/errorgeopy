@@ -749,6 +749,76 @@ def test_results_carry_their_query(high_street):
     assert "query='High Street'" in repr(result)
 
 
+def _silent_pool(high_street: list[Candidate], **pool_kwargs: Any) -> GeocoderPool:
+    """Answers, no match, failure and a method not implemented, in that
+    order."""
+    return GeocoderPool(
+        geocoders=[
+            Geocoder("good", instance=FakeGeocoder([high_street[0].location])),
+            Geocoder("empty", instance=FakeGeocoder([])),
+            Geocoder(
+                "bad",
+                NO_RETRY,
+                FakeGeocoder(error=geopy.exc.GeocoderUnavailable("down")),
+            ),
+            Geocoder("forward", instance=ForwardOnly()),
+        ],
+        **pool_kwargs,
+    )
+
+
+def test_results_record_how_each_provider_responded(high_street):
+    pool = _silent_pool(high_street)
+    with pytest.warns(UserWarning, match="failed and was skipped"):
+        result = pool.geocode("q")
+    assert result.providers == ["good", "forward"]
+    assert result.asked == ["good", "empty", "bad", "forward"]
+    assert result.answered == ["good", "forward"]
+    assert result.no_match == ["empty"]
+    assert result.failed == ["bad"]
+    assert result.response_rate == 0.5
+    assert result.by_provider("good").response_rate == 0.5, (
+        "the query's, not the view's"
+    )
+
+    with pytest.warns(UserWarning, match="failed and was skipped"):
+        reverse = pool.reverse((-41.2, 174.9))
+    assert isinstance(reverse, ReverseGeocode)
+    assert reverse.asked == ["good", "empty", "bad", "forward"]
+    assert reverse.no_match == ["empty", "forward"], "reverse not implemented"
+    assert reverse.failed == ["bad"]
+    assert reverse.response_rate == 0.25
+
+
+def test_many_record_how_each_provider_responded(high_street):
+    pool = _silent_pool(high_street)
+    with pytest.warns(UserWarning, match="failed and was skipped"):
+        results = list(pool.geocode_many(["a", "b", "a"]))
+    for result in results:
+        assert result.asked == ["good", "empty", "bad", "forward"]
+        assert result.no_match == ["empty"] and result.failed == ["bad"]
+        assert result.first_choices().failed == ["bad"]
+    with pytest.warns(UserWarning, match="failed and was skipped"):
+        (reverse,) = pool.reverse_many([(-41.2, 174.9)])
+    assert reverse.no_match == ["empty", "forward"] and reverse.failed == ["bad"]
+    empty = GeocoderPool(geocoders=[])
+    assert empty.geocode("q").asked == []
+    assert empty.geocode("q").response_rate is None
+    assert [r.asked for r in empty.geocode_many(["a"])] == [[]]
+
+
+def test_cached_no_match_is_no_match_and_failures_stay_failures(high_street):
+    pool = _silent_pool(high_street, cache=Cache())
+    for _ in range(2):
+        with pytest.warns(UserWarning, match="failed and was skipped"):
+            result = pool.geocode("q")
+        assert result.no_match == ["empty"]
+        assert result.failed == ["bad"]
+        assert result.answered == ["good", "forward"]
+    empty = pool.geocoders[1].geocoder
+    assert isinstance(empty, FakeGeocoder) and len(empty.calls) == 1, "from cache"
+
+
 # --------------------------------------------------------------------------- #
 # Cache
 # --------------------------------------------------------------------------- #

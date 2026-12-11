@@ -194,6 +194,17 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     geocode() and reverse() accept per-call keyword arguments; all geopy
     service errors (not just timeouts) are skipped with a warning, or
     raised with skip_errors=False.
+  - Who answered. Results record the providers asked (asked, in pool
+    order), those that returned at least one candidate (answered), those
+    that found nothing (no_match, a cached no match included) and those
+    that failed and were skipped (failed), with response_rate, the share
+    answered. Before, no match and a skipped failure both left no trace,
+    so a query one provider of five answered could score perfect
+    agreement. These describe the query as sent, so views (filters,
+    first_choices(), dedupe(), clusters' members) keep them unchanged,
+    while providers follows the view. A collection built by hand takes
+    them as keyword arguments, and has None without asked. to_geojson()
+    adds them as members of the FeatureCollection.
   - Configuration values may refer to environment variables as ${NAME} or
     ${NAME:-default}; an unset variable without a default raises
     ConfigError when the pool is built.
@@ -234,7 +245,10 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     standard input, out as text, GeoJSON, CSV per candidate or a summary
     per query. --precision (exactly), --at-least, --at-most and
     --confident narrow the candidates as the Python views do, and --first
-    then keeps each provider's best-ranked answer that is left.
+    then keeps each provider's best-ranked answer that is left. Text
+    output says how many of the providers asked answered and which found
+    no match or failed; the summary has asked, answered (a count),
+    no_match and failed columns.
   - explore() on results and on clusters, behind the `map` extra: a
     folium map of the candidates coloured by provider or cluster, with
     the medoid, bounding circle, convex hull, covariance ellipse (95%),

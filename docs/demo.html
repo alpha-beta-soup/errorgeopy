@@ -428,6 +428,7 @@ function render() {
   d.candidates.features.forEach(f => { clusterSizes[f.properties.cluster] = (clusterSizes[f.properties.cluster] || 0) + 1; });
   $("notes").innerHTML = "";
   d.warnings.forEach(w => note("notes", w));
+  if (d.no_match.length) note("notes", `No match from ${d.no_match.join(", ")}.`);
   $("stats").hidden = false;
   $("colour-by").hidden = false;
   const by = document.querySelector("input[name=colour]:checked").value;
@@ -437,7 +438,7 @@ function render() {
   $("cluster-legend").lastChild.textContent = ` ${loneCount === 1 ? "1 answer" : loneCount + " answers"} on ${loneCount === 1 ? "its" : "their"} own or in a cluster smaller than the ${CLUSTER_COLOURS.length} largest, which have a colour each.`;
   $("candidates-title").hidden = false;
   $("s-count").textContent = d.candidates.features.length;
-  $("s-providers").textContent = d.providers.length;
+  $("s-providers").textContent = `${d.providers.length} of ${d.asked.length}`;
   $("s-agreement").textContent = pct(d.agreement);
   $("s-clusters").textContent = d.clusters;
   $("s-largest").textContent = d.candidates.features.filter(f => f.properties.cluster === 0).length;
@@ -528,6 +529,7 @@ function renderReverse() {
   const d = currentReverse, [qlat, qlon] = d.query;
   $("r-notes").innerHTML = "";
   d.warnings.forEach(w => note("r-notes", w));
+  if (d.no_match.length) note("r-notes", `No match from ${d.no_match.join(", ")}.`);
   $("r-stats").hidden = false;
   $("r-title").hidden = false;
   const displacements = d.candidates.features.map(f => f.properties.displacement);
