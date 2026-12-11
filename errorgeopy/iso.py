@@ -230,12 +230,12 @@ def _region_by_name(country: str, name: str) -> str | None:
         (
             str(s.code),
             getattr(s, "parent_code", None) is None,
-            [_utils.tokens(n) for n in _iso_names(str(s.name))],
+            [_utils.folded_tokens(n) for n in _iso_names(str(s.name))],
         )
         for s in pc.subdivisions.get(country_code=country) or ()
     ]
     for candidate in _provider_names(name):
-        words = _utils.tokens(candidate)
+        words = _utils.folded_tokens(candidate)
         if not words:
             continue
         exact = {_first_level(c) for c, _, names in named if words in names}

@@ -151,13 +151,24 @@ def xy_array(points: Iterable[Point]) -> NDArray[np.float64]:
 
 
 def tokens(string: str) -> list[str]:
-    """The words of a string, normalised for comparison: diacritics folded
-    (``Taitā`` to ``taita``), lower-cased, punctuation replaced by spaces
-    (rapidfuzz's ``default_process``), and split on whitespace.
+    """The words of a string: lower-cased, punctuation replaced by spaces
+    (rapidfuzz's ``default_process``), and split on whitespace. Diacritics
+    are kept (``Taitā`` and ``Taita`` are different words); the string is
+    only put in Unicode's composed form (NFC) first, so the same letters
+    encoded two ways still match.
+    """
+    composed = unicodedata.normalize("NFC", string)
+    return str(default_process(composed)).split()
+
+
+def folded_tokens(string: str) -> list[str]:
+    """:func:`tokens` with diacritics folded (``Rhône`` to ``rhone``). For
+    looking a provider's name up in a reference list (ISO 3166-2 names), not
+    for comparing providers with each other: there, a difference of
+    diacritics is a difference in what they sent.
     """
     folded = unicodedata.normalize("NFKD", string)
-    stripped = "".join(c for c in folded if not unicodedata.combining(c))
-    return str(default_process(stripped)).split()
+    return tokens("".join(c for c in folded if not unicodedata.combining(c)))
 
 
 def common_tokens(strings: Sequence[str]) -> list[str]:

@@ -83,11 +83,24 @@ def test_common_tokens_ignores_formatting():
     ]
 
 
-def test_common_tokens_folds_diacritics():
+def test_common_tokens_keeps_diacritics():
     addr = ReverseGeocode(
         [make_candidate("High Street, Taitā", 0, 0), make_candidate("Taita", 0, 0)]
     )
-    assert addr.common_tokens() == ["taita"]
+    assert addr.common_tokens() == []
+    same = ReverseGeocode(
+        [make_candidate("High Street, Taitā", 0, 0), make_candidate("TAITĀ", 0, 0)]
+    )
+    assert same.common_tokens() == ["taitā"]
+
+
+def test_common_tokens_matches_either_unicode_encoding():
+    composed, decomposed = "Taitā", "Taita\u0304"
+    assert composed != decomposed
+    addr = ReverseGeocode(
+        [make_candidate(composed, 0, 0), make_candidate(decomposed, 0, 0)]
+    )
+    assert addr.common_tokens() == ["taitā"]
 
 
 def test_common_tokens_none_in_common():
@@ -115,6 +128,72 @@ def test_extract_limit_and_duplicates(petone):
     assert len(result) == 2
     assert [a.provider for a, _ in result] == ["Nominatim", "Twin"]
     assert len(addr.extract("Aurora", limit=10)) == 5
+
+
+def test_extract_limit_counts_distinct_addresses():
+    same = [make_candidate("1 High St", 0, 0, p) for p in "ABC"]
+    addr = ReverseGeocode([*same, make_candidate("2 Low Rd", 0, 0, "D")])
+    result = addr.extract("High", limit=2)
+    assert [c.provider for c, _ in result] == ["A", "B", "C", "D"]
+
+
+# What providers sent, reverse geocoding (-41.2296258, 174.8828724), Dec 2026.
+TORY_STREET = [
+    "2A, Tory Street, Petone, Lower Hutt, Lower Hutt City, Wellington, 5012, "
+    "New Zealand / Aotearoa",
+    "2A Tory Street, Lower Hutt, Wellington 5012, NZL",
+    "2A Tory St, Petone, Lower Hutt 5012, New Zealand",
+    "2A Tory Street",
+]
+
+
+@pytest.mark.parametrize(
+    ("expectation", "lowest", "highest"),
+    [
+        ("2A Tory Street, Petone", 75, 100),
+        # 53 against HERE's "2A Tory St": abbreviations are deliberately kept
+        ("Tory Street", 50, 100),
+        ("Jackson Street, Petone", 0, 80),
+        ("10 Aurora Street, Petone", 0, 75),
+    ],
+)
+def test_extract_tells_streets_apart(
+    expectation: str, lowest: float, highest: float
+) -> None:
+    addr = ReverseGeocode(
+        [make_candidate(a, 0, 0, str(i)) for i, a in enumerate(TORY_STREET)]
+    )
+    scores = [s for _, s in addr.extract(expectation)]
+    assert lowest <= min(scores) and max(scores) <= highest, scores
+
+
+def test_extract_prefers_the_right_street_for_every_provider() -> None:
+    addr = ReverseGeocode(
+        [make_candidate(a, 0, 0, str(i)) for i, a in enumerate(TORY_STREET)]
+    )
+    right = {c.provider: s for c, s in addr.extract("2A Tory Street, Petone")}
+    for wrong in ("Jackson Street, Petone", "10 Aurora Street, Petone"):
+        for c, s in addr.extract(wrong):
+            assert s < right[c.provider], (wrong, c.address, s)
+
+
+def test_extract_processor():
+    addr = ReverseGeocode(
+        [
+            make_candidate("2A, Tory Street", 0, 0, "A"),
+            make_candidate("2A Tory Street", 0, 0, "B"),
+        ]
+    )
+    processed = dict((c.provider, s) for c, s in addr.extract("2A Tory Street"))
+    assert processed == {"A": 100, "B": 100}
+    raw = dict(
+        (c.provider, s) for c, s in addr.extract("2A Tory Street", processor=None)
+    )
+    assert raw["B"] == 100 and raw["A"] < 100
+    upper = dict(
+        (c.provider, s) for c, s in addr.extract("2A TORY STREET", processor=str.lower)
+    )
+    assert upper["B"] == 100
 
 
 def test_extract_custom_scorer(petone):
@@ -206,3 +285,12 @@ def test_reverse_has_geometry(petone):
     assert clusters[0].members.query == addr.query
     assert clusters[0].members.consensus is not None
     assert clusters[1].members.addresses == [str(petone[3])]
+
+
+def test_component_agreement_keeps_diacritics():
+    taita = [make_candidate("a", 0, 0, "A"), make_candidate("b", 0, 0, "B")]
+    taita[0].components["locality"] = "Taitā"
+    taita[1].components["locality"] = "Taita"
+    assert ReverseGeocode(taita).component_agreement()["locality"] == 0.5
+    taita[1].components["locality"] = "TAITĀ"
+    assert ReverseGeocode(taita).component_agreement()["locality"] == 1.0

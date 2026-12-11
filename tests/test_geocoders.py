@@ -1078,11 +1078,11 @@ def test_live_geocode_many(configfile):
 @pytest.mark.network
 def test_live_reverse_from_configfile(configfile):
     pool = GeocoderPool.fromfile(configfile)
-    result = pool.reverse((-41.2296258, 174.8828724))  # 10 Aurora Street, Petone
+    result = pool.reverse((-41.2296258, 174.8828724))  # 2A Tory Street, Petone
     assert isinstance(result, ReverseGeocode)
     assert len(result) >= 1
     assert all(c.precision != Precision.UNKNOWN for c in result)
     assert isinstance(result.common_tokens(), list)
     assert len(result.dedupe()) <= len(result)
-    best = result.extract("Aurora Street, Petone")
+    best = result.extract("Tory Street, Petone")
     assert best and best[0][1] > 50

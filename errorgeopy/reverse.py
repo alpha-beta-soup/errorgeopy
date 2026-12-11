@@ -31,6 +31,7 @@ from errorgeopy import _utils
 from errorgeopy.candidate import Candidate, CandidateCollection
 
 Scorer = Callable[..., float]
+Processor = Callable[[str], str]
 
 
 class ReverseGeocode(CandidateCollection):
@@ -72,10 +73,12 @@ class ReverseGeocode(CandidateCollection):
 
     def common_tokens(self) -> list[str]:
         """The words that every candidate address contains. Addresses are
-        compared token by token after lower-casing, folding diacritics and
-        dropping punctuation, so differences of formatting between providers
-        (``355 High`` against ``355, High``) do not matter, but abbreviations
-        (``St`` against ``Street``) do. Tokens come in the order of their
+        compared token by token after lower-casing and dropping punctuation, so
+        differences of formatting between providers (``355 High`` against
+        ``355, High``) do not matter, but spelling does: abbreviations
+        (``St`` against ``Street``) and diacritics (``Taitā`` against
+        ``Taita``) are kept, since how providers write a place is part of
+        what is being measured. Tokens come in the order of their
         first appearance in the first address, without repeats. Empty if
         there are no candidates or nothing in common.
 
@@ -173,7 +176,11 @@ class ReverseGeocode(CandidateCollection):
         return self._candidates[displacements.index(min(displacements))]
 
     def extract(
-        self, expectation: str, limit: int = 4, scorer: Scorer = fuzz.WRatio
+        self,
+        expectation: str,
+        limit: int = 4,
+        scorer: Scorer = fuzz.token_set_ratio,
+        processor: Processor | None = default_process,
     ) -> list[tuple[Candidate, float]]:
         """Returns the candidates whose addresses best match an expected
         result, with their scores, best first.
@@ -185,19 +192,37 @@ class ReverseGeocode(CandidateCollection):
             limit: the maximum number of distinct address strings to retrieve.
                 The returned list may be longer if several providers resolved
                 to an identical address string.
-            scorer: a rapidfuzz scorer. Defaults to ``rapidfuzz.fuzz.WRatio``.
-                Strings are lower-cased and stripped of punctuation before
-                scoring.
+            scorer: a rapidfuzz scorer. Defaults to
+                ``rapidfuzz.fuzz.token_set_ratio``, which ignores word order
+                and the extra words one provider adds and another leaves out
+                (a country, a district), so that addresses formatted
+                differently can still match fully. House numbers count for
+                little: "10 Downing Street" scores 90 against
+                "11 Downing Street, London".
+            processor: applied to the expectation and to each address before
+                scoring. Defaults to ``rapidfuzz.utils.default_process``,
+                which lower-cases and replaces punctuation with spaces, so
+                that how a provider separates the parts of an address
+                ("2A, Tory Street" against "2A Tory Street") does not count,
+                at the cost of reading "1/23" as two numbers. Nothing more is
+                done: diacritics are kept and abbreviations deliberately not
+                expanded ("St James St" defeats any rule), so the score shows
+                how differently providers wrote the address. ``None`` scores
+                the strings as given.
 
         Returns:
             A list of ``(Candidate, score)`` tuples, where ``score`` is a
-            float between 0 and 100 (higher is a better match).
+            float between 0 and 100 (higher is a better match). Scores rank
+            the answers against one expectation; they are not a pass mark.
+            Expected words an answer leaves out count for little: against
+            "2A Tory Street, Lower Hutt, Wellington 5012, NZL", "Cuba Street,
+            Wellington" scores 87 and "2A Tory Street, Petone" 80.
         """
         extractions = process.extract(
             expectation,
-            self.addresses,
+            list(dict.fromkeys(self.addresses)),  # limit counts distinct strings
             scorer=scorer,
-            processor=default_process,
+            processor=processor,
             limit=limit,
         )
         result: list[tuple[Candidate, float]] = []
