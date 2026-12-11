@@ -74,8 +74,21 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     documentation. register_precision() adds mappings for other services.
   - Match confidence. Candidate.confidence is the provider's own match
     score normalised to 0..1 (ArcGIS, Pelias, Geocode.earth, HERE, Mapbox,
-    Geocodio, OpenCage), None for providers without one; confidences,
-    Cluster.confidence and register_confidence().
+    Geocodio, OpenCage, BANFrance, DataBC), None for providers without
+    one; confidences, Cluster.confidence and register_confidence().
+  - Two free, keyless official geocoders are mapped for precision,
+    confidence and components, tested against recorded live responses:
+    BANFrance (France's Base Adresse Nationale) and DataBC (the BC
+    Address Geocoder). They are regional, so not in the default pool.
+    BAN's department and region are read from its context, and its
+    department code is checked and rolled up to the ISO region (80 to
+    FR-HDF). DataBC's score is its precision points less fault
+    penalties, so its confidence is 100 less the penalties: an exact
+    match on a town is certain, and the precision says it is a town.
+    Both are open data (Licence Ouverte 2.0; Open Government Licence -
+    British Columbia), so cached in full. A geopy geocoder with no reverse
+    method at all (DataBC) now counts as no match in pool.reverse rather
+    than raising AttributeError.
   - Bounding boxes. Candidate.bbox is the box the provider sent with the
     answer, (west, south, east, north), read from Nominatim, Photon,
     ArcGIS, Google, Pelias, Geocode.earth, OpenCage, HERE and Mapbox;

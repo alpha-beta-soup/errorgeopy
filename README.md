@@ -164,11 +164,11 @@ Providers describe how precisely they matched a query in their own terms: ArcGIS
 
 `result.precisions` lists each answer's precision, and `at_least()`, `at_most()`, `exactly()` and `first_choices(precision)` filter on it. `at_least()` keeps `UNKNOWN` only when asked for `UNKNOWN` itself; `at_most()` never keeps it.
 
-Mappings for Nominatim, Photon, ArcGIS, Geocode.earth (and so Pelias), OpenCage, HERE, MapBox and Geocodio are tested against responses recorded from the live services; GoogleV3 follows its documentation. Anything else is `UNKNOWN`, and `register_precision(name, func)` adds your own. ArcGIS only reports its `Addr_type` when asked, so the pool requests it unless you set `out_fields` yourself.
+Mappings for Nominatim, Photon, ArcGIS, Geocode.earth (and so Pelias), OpenCage, HERE, MapBox, Geocodio, BANFrance and DataBC are tested against responses recorded from the live services; GoogleV3 follows its documentation. Anything else is `UNKNOWN`, and `register_precision(name, func)` adds your own. ArcGIS only reports its `Addr_type` when asked, so the pool requests it unless you set `out_fields` yourself. BANFrance's house numbers are `POINT` (the BAN positions each address itself) and its communes and *lieux-dits* `LOCALITY`; DataBC's `BLOCK` matches, and civic numbers it says were interpolated along a block, are `INTERPOLATED`.
 
 ### Match confidence
 
-Precision says how finely a place was located; confidence says how sure the provider is that it is the right place. The two are independent: a provider can be certain of the suburb and unsure of the house. `candidate.confidence` is the provider's own match score normalised to 0 to 1, or None for providers that report none, and `result.confident(threshold)` keeps only the candidates at or above a score, dropping those without one. ArcGIS (`score`), Pelias and Geocode.earth (`confidence`), HERE (`queryScore`), Mapbox (`relevance`), Geocodio (`accuracy`) and OpenCage (`confidence`, 1 to 10) are mapped; Nominatim's `importance` is prominence rather than confidence and is deliberately not, and Google reports only a partial-match flag. `register_confidence(name, func)` adds your own.
+Precision says how finely a place was located; confidence says how sure the provider is that it is the right place. The two are independent: a provider can be certain of the suburb and unsure of the house. `candidate.confidence` is the provider's own match score normalised to 0 to 1, or None for providers that report none, and `result.confident(threshold)` keeps only the candidates at or above a score, dropping those without one. ArcGIS (`score`), Pelias and Geocode.earth (`confidence`), HERE (`queryScore`), Mapbox (`relevance`), Geocodio (`accuracy`), OpenCage (`confidence`, 1 to 10), BANFrance (`score`) and DataBC are mapped; Nominatim's `importance` is prominence rather than confidence and is deliberately not, and Google reports only a partial-match flag. DataBC's `score` is its points for the match's precision (68 for a town) less a penalty for each fault, so errorgeopy takes 100 less the penalties: an exact match on "Victoria, BC" is certain, and its precision says it is a town. BANFrance's reverse `score` falls with distance from the point asked about, as Pelias's reverse confidence does. `register_confidence(name, func)` adds your own.
 
 ### Bounding boxes
 
@@ -186,7 +186,7 @@ result.bbox_coverage(3)  # where at least 3 boxes overlap
 result.first_choices().bbox_coverage(3)
 ```
 
-The boxes mean different things: Nominatim, Photon, Pelias, Geocode.earth, OpenCage, Mapbox (for areas only) and Google's `bounds` give the extent of the matched place, while ArcGIS's `extent`, HERE's `mapView` and Google's `viewport` are map views suggested for showing it, padded around an address. Geocodio sends none, and Photon and ArcGIS none for reverse results. Candidates without a box take no part, so `bbox_coverage(k)` counts boxes, not answers. `register_bbox(name, func)` adds your own mapping.
+The boxes mean different things: Nominatim, Photon, Pelias, Geocode.earth, OpenCage, Mapbox (for areas only) and Google's `bounds` give the extent of the matched place, while ArcGIS's `extent`, HERE's `mapView` and Google's `viewport` are map views suggested for showing it, padded around an address. Geocodio, BANFrance and DataBC send none, and Photon and ArcGIS none for reverse results. Candidates without a box take no part, so `bbox_coverage(k)` counts boxes, not answers. `register_bbox(name, func)` adds your own mapping.
 
 ### Address components
 
@@ -431,6 +431,21 @@ pool = GeocoderPool(
 )
 ```
 
+Two free, keyless official geocoders are mapped in full (precision, confidence, components and cache policy) but are not in the default pool, since each covers one region: `BANFrance`, France's Base Adresse Nationale, and `DataBC`, the British Columbia Address Geocoder. Add them when your addresses are there. BANFrance's department and region come from its `context`, with its department code checked and rolled up to the ISO region; DataBC sends only the province code, so its region is `BC` and its region code `CA-BC`. Neither sends a country name or a box, and DataBC sends no postcode. geopy's DataBC has no reverse geocoding, so a pool with it answers reverse queries from its other providers.
+
+```yaml
+# config.yml for French addresses
+Nominatim:
+  user_agent: my-application
+  geocode:
+    country_codes: fr
+Photon: {}
+BANFrance:
+  geocode:
+    limit: 5
+    exactly_one: false
+```
+
 A reference to an unset variable with no default raises `ConfigError` when the pool is built, not when the first query fails. Providers that still fail after their retries are skipped with a warning by default; pass `skip_errors=False` to raise instead. Please respect each provider's usage policy, in particular Nominatim's request for a descriptive user agent and at most one request per second.
 
 ### Rate limits and retries
@@ -443,7 +458,7 @@ In a batch each provider sends one request at a time by default. `concurrency` k
 
 `GeocoderPool(cache=...)` names a SQLite file (or an `errorgeopy.Cache`) in which providers' answers are kept, keyed by provider, configuration, method, arguments and query, so re-running a batch, or geocoding the same address again next week, sends no requests. "No match" is cached; failures are not. `Cache(path, max_age=...)` expires old entries, since providers' answers do change over time.
 
-Providers differ in what they let you keep. A `cache` setting per provider says what the cache may store of its answers: `full` (the default), `point` (coordinates only, so a cached candidate has no address, precision, confidence, components or box) or `off`, optionally with a `max_age` in seconds. Under `point`, an answer is complete when it is fetched and bare when it comes back from the cache, so the same query can measure differently on a second run: precision filters, `contradiction()` and component agreement see that provider's answers as unknown. The defaults follow the providers' published terms: ArcGIS forbids storing results unless the request pays for storage, so it is `off`; Google allows coordinates for 30 days, so it is `point` with a `max_age`; Mapbox forbids caching results from the temporary endpoint geopy uses, so it is `off`; HERE allows results for 30 days, so it is `full` with a `max_age`; Nominatim asks that results be cached. Check the terms of each provider you use before keeping a cache on disk, and override the default when your licence differs:
+Providers differ in what they let you keep. A `cache` setting per provider says what the cache may store of its answers: `full` (the default), `point` (coordinates only, so a cached candidate has no address, precision, confidence, components or box) or `off`, optionally with a `max_age` in seconds. Under `point`, an answer is complete when it is fetched and bare when it comes back from the cache, so the same query can measure differently on a second run: precision filters, `contradiction()` and component agreement see that provider's answers as unknown. The defaults follow the providers' published terms: ArcGIS forbids storing results unless the request pays for storage, so it is `off`; Google allows coordinates for 30 days, so it is `point` with a `max_age`; Mapbox forbids caching results from the temporary endpoint geopy uses, so it is `off`; HERE allows results for 30 days, so it is `full` with a `max_age`; BANFrance and DataBC are open data (the Licence Ouverte 2.0 and the Open Government Licence – British Columbia), so they are `full`; Nominatim asks that results be cached. Check the terms of each provider you use before keeping a cache on disk, and override the default when your licence differs:
 
 ```yaml
 ArcGIS:

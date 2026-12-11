@@ -10,10 +10,12 @@ was meant (low confidence, high precision).
 Only providers that report a true match score are mapped: ArcGIS
 (``score``, 0 to 100), Pelias and Geocode.earth (``confidence``, 0 to 1),
 HERE (``scoring.queryScore``, 0 to 1), Mapbox (``relevance``, 0 to 1),
-Geocodio (``accuracy``, 0 to 1) and OpenCage (``confidence``, 1 to 10, with
-0 for unknown). Nominatim's ``importance`` is prominence, not confidence,
-and is deliberately left out; Google reports only a ``partial_match`` flag,
-so it is left out too. The ArcGIS mapping is exercised against recorded
+Geocodio (``accuracy``, 0 to 1), OpenCage (``confidence``, 1 to 10, with
+0 for unknown), BANFrance (``score``, 0 to 1) and DataBC (100 less the fault
+penalties, its ``precisionPoints`` less its ``score``). Nominatim's
+``importance`` is prominence, not confidence, and is deliberately left out;
+Google reports only a ``partial_match`` flag, so it is left out too. The
+ArcGIS, BANFrance and DataBC mappings are exercised against recorded
 responses; the others follow the providers' documentation. Use
 :func:`register_confidence` to add or replace a mapping.
 
@@ -113,6 +115,31 @@ def opencage(raw: Mapping[str, Any]) -> float | None:
     return value / 10
 
 
+def banfrance(raw: Mapping[str, Any]) -> float | None:
+    """BANFrance: ``properties.score``, 0 to 1. For a reverse result it is
+    the BAN's own score of nearness to the point asked about (it falls as
+    ``properties.distance`` grows), as Pelias's reverse confidence is."""
+    return _number(_get(raw, "properties", "score"))
+
+
+def databc(raw: Mapping[str, Any]) -> float | None:
+    """DataBC: the BC Address Geocoder's ``score`` (0 to 100) is its
+    ``precisionPoints`` (100 for a civic number, 68 for a locality, and so
+    on) less a penalty for each fault it found in the match, so on its own
+    it mixes precision with confidence: an exact match on "Victoria, BC"
+    scores 68. The confidence is 100 less the penalties, out of 100, so that
+    an exact match on a locality is certain and precision is left to
+    :mod:`~errorgeopy.precision`. Without ``precisionPoints`` it is the
+    score out of 100."""
+    score = _number(raw.get("score"))
+    if score is None:
+        return None
+    points = _number(raw.get("precisionPoints"))
+    if points is None:
+        return score / 100
+    return (100 - (points - score)) / 100
+
+
 register_confidence("ArcGIS", arcgis)
 for _service in ("Pelias", "GeocodeEarth"):
     register_confidence(_service, pelias)
@@ -120,3 +147,5 @@ register_confidence("HereV7", here)
 register_confidence("MapBox", mapbox)
 register_confidence("Geocodio", geocodio)
 register_confidence("OpenCage", opencage)
+register_confidence("BANFrance", banfrance)
+register_confidence("DataBC", databc)

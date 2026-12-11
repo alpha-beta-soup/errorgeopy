@@ -1,12 +1,14 @@
 """Precision, match confidence and address components for Geocode.earth,
-OpenCage, HERE, Mapbox and Geocodio, against responses recorded from the
-live services in December 2026 through geopy 2.5.
+OpenCage, HERE, Mapbox, Geocodio, the Base Adresse Nationale (BANFrance) and
+the BC Address Geocoder (DataBC), against responses recorded from the live
+services in December 2026 through geopy 2.5.
 
 Each response is trimmed to the fields the mappings read, so that no
 provider's full result is stored here: several providers' terms restrict
 storing their results. The queries were New Zealand and United States
 addresses, streets, suburbs, regions and points of interest, forward and
-reverse.
+reverse, and for the two regional geocoders French and British Columbian
+addresses, streets and towns (DataBC, through geopy, has no reverse).
 """
 
 from __future__ import annotations
@@ -882,6 +884,226 @@ RECORDED: list[tuple[str, str, dict[str, Any], str, float | None, dict[str, str]
         0.25,
         {"city": "Keene", "region": "NH", "postcode": "03431", "country": "US"},
     ),
+    (
+        "BANFrance",
+        "FR house number",
+        {
+            "properties": {
+                "type": "housenumber",
+                "score": 0.5963186713286713,
+                "housenumber": "8",
+                "street": "Boulevard du Port",
+                "postcode": "80000",
+                "city": "Amiens",
+                "context": "80, Somme, Hauts-de-France",
+                "depcode": "80",
+            }
+        },
+        "POINT",
+        0.5963186713286713,
+        {
+            "house_number": "8",
+            "street": "Boulevard du Port",
+            "city": "Amiens",
+            "region": "Hauts-de-France",
+            "postcode": "80000",
+        },
+    ),
+    (
+        "BANFrance",
+        "FR street in an arrondissement",
+        {
+            "properties": {
+                "type": "street",
+                "score": 0.9605436363636363,
+                "name": "Place de la Concorde",
+                "street": "Place de la Concorde",
+                "postcode": "75008",
+                "city": "Paris",
+                "district": "Paris 8e Arrondissement",
+                "context": "75, Paris, Île-de-France",
+                "depcode": "75",
+            }
+        },
+        "STREET",
+        0.9605436363636363,
+        {
+            "street": "Place de la Concorde",
+            "locality": "Paris 8e Arrondissement",
+            "city": "Paris",
+            "region": "Île-de-France",
+            "postcode": "75008",
+        },
+    ),
+    (
+        "BANFrance",
+        "FR municipality",
+        {
+            "properties": {
+                "type": "municipality",
+                "score": 0.9639145454545454,
+                "name": "Lyon",
+                "postcode": "69001",
+                "city": "Lyon",
+                "municipality": "Lyon",
+                "context": "69, Rhône, Auvergne-Rhône-Alpes",
+                "depcode": "69",
+            }
+        },
+        "LOCALITY",
+        0.9639145454545454,
+        {
+            "city": "Lyon",
+            "region": "Auvergne-Rhône-Alpes",
+            "postcode": "69001",
+        },
+    ),
+    (
+        "BANFrance",
+        "FR reverse, house number",
+        {
+            "properties": {
+                "type": "housenumber",
+                "score": 0.9888,
+                "distance": 112,
+                "housenumber": "9",
+                "street": "Place de la Concorde",
+                "postcode": "75001",
+                "city": "Paris",
+                "district": "Paris 1er Arrondissement",
+                "context": "75, Paris, Île-de-France",
+            }
+        },
+        "POINT",
+        0.9888,
+        {
+            "house_number": "9",
+            "street": "Place de la Concorde",
+            "locality": "Paris 1er Arrondissement",
+            "city": "Paris",
+            "region": "Île-de-France",
+            "postcode": "75001",
+        },
+    ),
+    (
+        "BANFrance",
+        "FR reverse, street named only",
+        {
+            "properties": {
+                "type": "street",
+                "score": 0.9888,
+                "distance": 112,
+                "name": "Place de la Concorde",
+                "postcode": "75001",
+                "city": "Paris",
+                "district": "Paris 1er Arrondissement",
+                "context": "75, Paris, Île-de-France",
+            }
+        },
+        "STREET",
+        0.9888,
+        {
+            "street": "Place de la Concorde",
+            "locality": "Paris 1er Arrondissement",
+            "city": "Paris",
+            "region": "Île-de-France",
+            "postcode": "75001",
+        },
+    ),
+    (
+        "DataBC",
+        "BC civic number",
+        {
+            "score": 100,
+            "matchPrecision": "CIVIC_NUMBER",
+            "precisionPoints": 100,
+            "civicNumber": 1175,
+            "civicNumberSuffix": "",
+            "streetName": "Douglas",
+            "streetType": "St",
+            "isStreetTypePrefix": "false",
+            "streetDirection": "",
+            "isStreetDirectionPrefix": "false",
+            "streetQualifier": "",
+            "localityName": "Victoria",
+            "provinceCode": "BC",
+            "locationPositionalAccuracy": "high",
+        },
+        "POINT",
+        1.0,
+        {
+            "house_number": "1175",
+            "street": "Douglas St",
+            "city": "Victoria",
+            "region": "BC",
+        },
+    ),
+    (
+        "DataBC",
+        "BC street, civic number not found",
+        {
+            "score": 77,
+            "matchPrecision": "STREET",
+            "precisionPoints": 78,
+            "civicNumber": "",
+            "streetName": "Douglas",
+            "streetType": "St",
+            "isStreetTypePrefix": "false",
+            "streetDirection": "",
+            "isStreetDirectionPrefix": "false",
+            "streetQualifier": "",
+            "localityName": "Victoria",
+            "provinceCode": "BC",
+            "locationPositionalAccuracy": "coarse",
+        },
+        "STREET",
+        0.99,
+        {"street": "Douglas St", "city": "Victoria", "region": "BC"},
+    ),
+    (
+        "DataBC",
+        "BC locality",
+        {
+            "score": 68,
+            "matchPrecision": "LOCALITY",
+            "precisionPoints": 68,
+            "civicNumber": "",
+            "streetName": "",
+            "streetType": "",
+            "localityName": "Victoria",
+            "provinceCode": "BC",
+            "locationPositionalAccuracy": "coarse",
+        },
+        "LOCALITY",
+        1.0,
+        {"city": "Victoria", "region": "BC"},
+    ),
+    (
+        "DataBC",
+        "BC street, locality missing",
+        {
+            "score": 67,
+            "matchPrecision": "STREET",
+            "precisionPoints": 78,
+            "civicNumber": "",
+            "streetName": "Victoria International Airport - YYJ",
+            "streetType": "",
+            "isStreetTypePrefix": "false",
+            "streetDirection": "",
+            "isStreetDirectionPrefix": "false",
+            "streetQualifier": "",
+            "localityName": "North Saanich",
+            "provinceCode": "BC",
+            "locationPositionalAccuracy": "coarse",
+        },
+        "STREET",
+        0.89,
+        {
+            "street": "Victoria International Airport - YYJ",
+            "city": "North Saanich",
+            "region": "BC",
+        },
+    ),
 ]
 
 
@@ -914,8 +1136,8 @@ def test_recorded(
 CODES = ("region_code", "country_code", "subregion", "subregion_code")
 """Components checked in their own tables below rather than in RECORDED."""
 
-# The subregion of each recorded response that has one (none had an ISO
-# subregion code): New Zealand territorial authorities and US counties.
+# The subregion of each recorded response that has one: New Zealand
+# territorial authorities, US counties and French departments.
 RECORDED_SUBREGIONS: dict[str, str] = {
     "GeocodeEarth: NZ address": "Auckland",
     "GeocodeEarth: NZ street": "Lower Hutt",
@@ -929,22 +1151,43 @@ RECORDED_SUBREGIONS: dict[str, str] = {
     "HereV7: NZ locality": "Lower Hutt City",
     "HereV7: US place": "King",
     "HereV7: NZ reverse, unscored": "Lower Hutt City",
+    "BANFrance: FR house number": "Somme",
+    "BANFrance: FR street in an arrondissement": "Paris",
+    "BANFrance: FR municipality": "Rhône",
+    "BANFrance: FR reverse, house number": "Paris",
+    "BANFrance: FR reverse, street named only": "Paris",
+}
+
+# The ISO subregion codes resolved (with pycountry) for those that have one:
+# French departments, from the BAN's department code. Paris's "75" is not
+# ISO (which has "FR-75C"), so it resolves to none.
+RECORDED_SUBREGION_CODES: dict[str, str] = {
+    "BANFrance: FR house number": "FR-80",
+    "BANFrance: FR municipality": "FR-69",
 }
 
 
 @pytest.mark.parametrize(
-    ("service", "raw", "subregion"),
+    ("service", "raw", "subregion", "code"),
     [
-        pytest.param(s, r, RECORDED_SUBREGIONS.get(f"{s}: {label}"), id=f"{s}: {label}")
+        pytest.param(
+            s,
+            r,
+            RECORDED_SUBREGIONS.get(f"{s}: {label}"),
+            RECORDED_SUBREGION_CODES.get(f"{s}: {label}"),
+            id=f"{s}: {label}",
+        )
         for s, label, r, _p, _c, _k in RECORDED
     ],
 )
 def test_recorded_subregions(
-    service: str, raw: dict[str, Any], subregion: str | None
+    service: str, raw: dict[str, Any], subregion: str | None, code: str | None
 ) -> None:
     found = components_of(service, raw)
     assert found["subregion"] == subregion
-    assert found["subregion_code"] is None
+    if code is not None:
+        pytest.importorskip("pycountry")
+    assert found["subregion_code"] == code
 
 
 # ISO codes resolved for each recorded response (with pycountry), from the
@@ -985,6 +1228,15 @@ RECORDED_CODES: dict[str, tuple[str, str]] = {
     "Geocodio: US rooftop": ("US-DC", "US"),
     "Geocodio: US street centre": ("US-DC", "US"),
     "Geocodio: US place, weak match": ("US-NH", "US"),
+    "BANFrance: FR house number": ("FR-HDF", "FR"),
+    "BANFrance: FR street in an arrondissement": ("FR-IDF", "FR"),
+    "BANFrance: FR municipality": ("FR-ARA", "FR"),
+    "BANFrance: FR reverse, house number": ("FR-IDF", "FR"),
+    "BANFrance: FR reverse, street named only": ("FR-IDF", "FR"),
+    "DataBC: BC civic number": ("CA-BC", "CA"),
+    "DataBC: BC street, civic number not found": ("CA-BC", "CA"),
+    "DataBC: BC locality": ("CA-BC", "CA"),
+    "DataBC: BC street, locality missing": ("CA-BC", "CA"),
 }
 
 
@@ -1003,13 +1255,15 @@ def test_recorded_codes(
     assert (found["region_code"], found["country_code"]) == codes
 
 
-def test_every_keyed_provider_is_recorded() -> None:
+def test_every_recorded_provider() -> None:
     assert {s for s, *_ in RECORDED} == {
         "GeocodeEarth",
         "OpenCage",
         "HereV7",
         "MapBox",
         "Geocodio",
+        "BANFrance",
+        "DataBC",
     }
 
 

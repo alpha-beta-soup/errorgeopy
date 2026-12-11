@@ -7,8 +7,9 @@ Every provider structures this differently (Nominatim's ``address``
 dictionary, ArcGIS ``attributes``, Photon ``properties``, Google's typed
 ``address_components`` list), so a mapping function is registered per geopy
 geocoder class, as for :mod:`~errorgeopy.precision`. The mappings for
-Nominatim, Photon and ArcGIS are exercised against recorded responses; the
-others follow the providers' documentation. A provider that has no
+Nominatim, Photon, ArcGIS, Geocode.earth, OpenCage, HERE, Mapbox, Geocodio,
+BANFrance and DataBC are exercised against recorded responses; Google's
+follows its documentation. A provider that has no
 registered mapping, or a response without the expected structure, yields
 every component as None. Use :func:`register_components` to add or replace a
 mapping.
@@ -503,6 +504,89 @@ def geocodio(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     }
 
 
+def banfrance(raw: Mapping[str, Any]) -> Mapping[str, Any]:
+    """BANFrance (the Base Adresse Nationale): GeoJSON feature
+    ``properties``. The ``context`` is ``"department code, department,
+    region"`` (``"75, Paris, Île-de-France"``), or two parts where the
+    department is its own region overseas (``"971, Guadeloupe"``): the
+    department is the subregion and the region the region. The department
+    code (``depcode``, or the context's first part) is sent as both the
+    subregion and region code, for :mod:`errorgeopy.iso` to check (Paris's
+    ``"75"`` is not ISO, which has ``"FR-75C"``) and roll up to the region
+    (``"FR-80"``, the Somme, is in ``"FR-HDF"``). The locality is the
+    *lieu-dit* when the result is one, else the arrondissement
+    (``district``) or the former commune (``oldcity``); a reverse result
+    that is a street gives the street only as its ``name``. The BAN covers
+    France alone, so the country code is ``"FR"``; it sends no country
+    name."""
+    props = raw.get("properties")
+    context = _first(props, "context")
+    parts = [p.strip() for p in context.split(",")] if isinstance(context, str) else []
+    department = parts[1] if len(parts) > 1 else None
+    region = parts[2] if len(parts) > 2 else department
+    code = _first(props, "depcode") or (parts[0] if parts else None)
+    kind = _get(props, "type")
+    return {
+        "house_number": _first(props, "housenumber"),
+        "street": _first(props, "street")
+        or (_first(props, "name") if kind == "street" else None),
+        "locality": (
+            _first(props, "locality", "name")
+            if kind == "locality"
+            else _first(props, "district", "oldcity")
+        ),
+        "city": _first(props, "city"),
+        "subregion": department,
+        "region": region,
+        "postcode": _first(props, "postcode"),
+        "subregion_code": code,
+        "region_code": code,
+        "country_code": "FR" if isinstance(props, Mapping) else None,
+    }
+
+
+def _databc_street(raw: Mapping[str, Any]) -> str | None:
+    """The street from the BC Address Geocoder's parts, in the order its
+    ``isStreetTypePrefix`` and ``isStreetDirectionPrefix`` flags give
+    ("Hwy 97", "W 4th Ave"), with the ``streetQualifier`` last."""
+    direction, kind = _first(raw, "streetDirection"), _first(raw, "streetType")
+    direction_first = str(raw.get("isStreetDirectionPrefix")).lower() == "true"
+    kind_first = str(raw.get("isStreetTypePrefix")).lower() == "true"
+    return _join(
+        direction if direction_first else None,
+        kind if kind_first else None,
+        _first(raw, "streetName"),
+        None if kind_first else kind,
+        None if direction_first else direction,
+        _first(raw, "streetQualifier"),
+    )
+
+
+def databc(raw: Mapping[str, Any]) -> Mapping[str, Any]:
+    """DataBC (the BC Address Geocoder): geopy passes the feature's
+    ``properties``. The street is put together from its parts (see
+    :func:`_databc_street`), as abbreviated as the geocoder sends them; the
+    ``localityName`` is the municipality or community, so the city; the
+    region is the ``provinceCode`` (only ever ``"BC"``), which is also its
+    code. The geocoder covers British Columbia alone, so the country code is
+    ``"CA"``; it sends no country name and no postcode."""
+    civic = _first(raw, "civicNumber")
+    house_number = (
+        f"{civic}{_first(raw, 'civicNumberSuffix') or ''}"
+        if civic is not None
+        else None
+    )
+    province = _first(raw, "provinceCode")
+    return {
+        "house_number": house_number,
+        "street": _databc_street(raw),
+        "city": _first(raw, "localityName"),
+        "region": province,
+        "region_code": province,
+        "country_code": "CA" if _first(raw, "localityName", "provinceCode") else None,
+    }
+
+
 for _service in ("Nominatim", "OpenMapQuest", "PickPoint"):
     register_components(_service, nominatim)
 register_components("Photon", photon)
@@ -514,3 +598,5 @@ register_components("OpenCage", opencage)
 register_components("HereV7", here)
 register_components("MapBox", mapbox)
 register_components("Geocodio", geocodio)
+register_components("BANFrance", banfrance)
+register_components("DataBC", databc)

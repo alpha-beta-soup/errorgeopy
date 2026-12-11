@@ -11,7 +11,7 @@ Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 - [ ] Batch report: per provider across many results, its no-match rate, typical distance from the medoid, how often it is the odd one out, its precision mix. With a CLI triage filter (`--worse-than contradiction>0.3`) that writes only the queries needing a person.
 - [ ] ArcGIS reverse reports the point asked about as its answer's position (0 m displacement at most points), so `displacements` and `nearest` say nothing about it. Check whether its raw response holds the matched address's own location.
 - [ ] Shapes across the 180° meridian: distances are right, but WGS84 hulls and circles are not split there.
-- [ ] Maybe: `dissent()` (how measures change leaving each provider out); free official geocoders geopy wraps (BANFrance, DataBC); a demo tab for a pasted batch.
+- [ ] Maybe: `dissent()` (how measures change leaving each provider out); a demo tab for a pasted batch.
 
 ## Housekeeping
 
@@ -37,6 +37,7 @@ Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 
 ## Done
 
+- [x] Free official geocoders geopy wraps: BANFrance (Base Adresse Nationale) and DataBC (BC Address Geocoder) mapped for precision, confidence and components, cached in full as open data, and left out of the default pool as regional. DataBC has no reverse in geopy, so a pool with it answers reverse queries from the others.
 - [x] Subregion: the level below the region, kept as `subregion` and
       `subregion_code` (properties on candidates and collections), not
       compared.

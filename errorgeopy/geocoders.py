@@ -114,6 +114,20 @@ PROVIDER_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
     "GoogleV3": {"cache": {"policy": "point", "max_age": 30 * 86400}},
     "MapBox": {"cache": {"policy": "off"}},
     "HereV7": {"cache": {"policy": "full", "max_age": 30 * 86400}},
+    # Open data, so kept in full. BANFrance: the Base Adresse Nationale is
+    # published under the Licence Ouverte / Open Licence 2.0 (Etalab), which
+    # allows reuse, storage and redistribution with attribution
+    # (https://www.data.gouv.fr/fr/datasets/base-adresse-nationale/); its
+    # API asks only that callers stay under 50 requests a second per IP
+    # (https://adresse.data.gouv.fr/outils/api-doc/adresse). DataBC: the BC
+    # Address Geocoder is listed under the Open Government Licence - British
+    # Columbia 2.0 (https://open.canada.ca/data/dataset/8f4a016f-14db-4def-
+    # 8ef9-7c797de1cdd9), which allows copying, publishing and any other
+    # lawful use, with the attribution "Contains information licensed under
+    # the Open Government Licence - British Columbia"; it says nothing
+    # against storing results. Read December 2026.
+    "BANFrance": {"cache": {"policy": "full"}},
+    "DataBC": {"cache": {"policy": "full"}},
 }
 """Per-service defaults for the ``geocode``, ``reverse``, ``limits`` and
 ``cache`` configuration blocks, keyed by geopy geocoder class name, applied
@@ -127,7 +141,11 @@ not cached at all; Google permits caching coordinates only, for up to 30
 days, so only the point is kept and it expires; Mapbox forbids caching
 results from its temporary ``mapbox.places`` endpoint, which is the one
 geopy calls, so it is not cached; HERE allows keeping results for up to 30
-days; Nominatim asks that results *be* cached. Nominatim's usage policy asks for at most
+days; the Base Adresse Nationale (BANFrance) and the BC Address Geocoder
+(DataBC) are open data, under the Licence Ouverte 2.0 and the Open
+Government Licence - British Columbia, which allow results to be kept and
+reused with attribution, so they are cached in full; Nominatim asks that
+results *be* cached. Nominatim's usage policy asks for at most
 one request per second, and it (like the Nominatim-based OpenMapQuest and
 PickPoint) only returns address components for forward geocoding when
 ``addressdetails`` is requested. ArcGIS only reports its ``Addr_type`` (the
@@ -470,9 +488,14 @@ class Geocoder:
         Returns:
             The results as a list (empty for no match), or None if the
             service failed and the error was skipped. A method the service
-            does not implement counts as no match.
+            does not implement (or, for ``geocode`` and ``reverse``, that its
+            geopy class lacks, as DataBC lacks ``reverse``) counts as no
+            match.
         """
         if not callable(getattr(self.geocoder, method, None)):
+            if method in ("geocode", "reverse"):
+                # Some geopy geocoders (DataBC) have no reverse at all.
+                return []
             raise AttributeError(f"{self.service} has no method {method!r}")
         try:
             result = self.limiter(method, query, **(kwargs or {}))

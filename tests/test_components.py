@@ -602,3 +602,85 @@ def test_subregion_mappings(
     pytest.importorskip("pycountry")
     found = components_of(service, raw)
     assert (found["subregion"], found["subregion_code"]) == (subregion, code)
+
+
+# --------------------------------------------------------------------------- #
+# BANFrance and DataBC: shapes beyond the recorded responses
+# --------------------------------------------------------------------------- #
+
+
+def test_banfrance_lieu_dit_and_former_commune() -> None:
+    lieu_dit = components_of(
+        "BANFrance",
+        {
+            "properties": {
+                "type": "locality",
+                "name": "Le Bourg",
+                "city": "Ambon",
+                "context": "56, Morbihan, Bretagne",
+            }
+        },
+    )
+    assert (lieu_dit["locality"], lieu_dit["street"]) == ("Le Bourg", None)
+    merged = components_of(
+        "BANFrance",
+        {"properties": {"type": "street", "street": "Rue X", "oldcity": "Y"}},
+    )
+    assert (merged["locality"], merged["region"], merged["country_code"]) == (
+        "Y",
+        None,
+        "FR",
+    )
+
+
+def test_banfrance_overseas_context() -> None:
+    found = components_of(
+        "BANFrance",
+        {"properties": {"type": "municipality", "context": "971, Guadeloupe"}},
+    )
+    assert (found["subregion"], found["region"]) == ("Guadeloupe", "Guadeloupe")
+    if iso.has_pycountry():
+        assert found["region_code"] == "FR-971"
+
+
+def test_banfrance_without_properties() -> None:
+    assert components_of("BANFrance", {"type": "Feature"})["country_code"] is None
+
+
+@pytest.mark.parametrize(
+    ("parts", "street"),
+    [
+        ({"streetName": "Douglas", "streetType": "St"}, "Douglas St"),
+        (
+            {
+                "streetName": "4th",
+                "streetType": "Ave",
+                "streetDirection": "W",
+                "isStreetDirectionPrefix": "true",
+            },
+            "W 4th Ave",
+        ),
+        (
+            {
+                "streetName": "Main",
+                "streetType": "Hwy",
+                "isStreetTypePrefix": "true",
+                "streetDirection": "N",
+                "streetQualifier": "Diversion",
+            },
+            "Hwy Main N Diversion",
+        ),
+        ({"streetName": ""}, None),
+    ],
+)
+def test_databc_street(parts: dict[str, str], street: str | None) -> None:
+    assert components_of("DataBC", parts)["street"] == street
+
+
+def test_databc_civic_number_suffix_and_codes() -> None:
+    found = components_of(
+        "DataBC",
+        {"civicNumber": 12, "civicNumberSuffix": "A", "provinceCode": "BC"},
+    )
+    assert (found["house_number"], found["country_code"]) == ("12A", "CA")
+    assert components_of("DataBC", {"score": 1})["country_code"] is None

@@ -36,6 +36,13 @@ ARCGIS_REVERSE = {"Match_addr": "2A Tory Street", "Addr_type": "PointAddress"}
         ("Geocodio", {"accuracy": "0.9"}, 0.9),
         ("OpenCage", {"confidence": 9}, 0.9),
         ("OpenCage", {"confidence": 0}, None),
+        ("BANFrance", {"properties": {"score": 0.96}}, 0.96),
+        ("BANFrance", {"properties": {}}, None),
+        ("DataBC", {"score": 100, "precisionPoints": 100}, 1.0),
+        ("DataBC", {"score": 68, "precisionPoints": 68}, 1.0),
+        ("DataBC", {"score": 67, "precisionPoints": 78}, 0.89),
+        ("DataBC", {"score": 77}, 0.77),
+        ("DataBC", {"precisionPoints": 100}, None),
         ("Nominatim", {"importance": 0.9}, None),
         ("GoogleV3", {"partial_match": True}, None),
         ("NoSuchService", {"score": 100}, None),
@@ -72,9 +79,16 @@ def test_register_confidence() -> None:
 
 
 def test_registered_services() -> None:
-    assert {"ArcGIS", "Pelias", "HereV7", "MapBox", "Geocodio", "OpenCage"} <= set(
-        registered_services()
-    )
+    assert {
+        "ArcGIS",
+        "Pelias",
+        "HereV7",
+        "MapBox",
+        "Geocodio",
+        "OpenCage",
+        "BANFrance",
+        "DataBC",
+    } <= set(registered_services())
     assert "Nominatim" not in registered_services()
 
 
