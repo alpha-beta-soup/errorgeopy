@@ -643,10 +643,16 @@ The roadmap lives in [TODO.md](TODO.md).
 
 ### Releasing
 
+Write the changes under a `vX.Y.Z, unreleased -- Summary` heading at the top of `CHANGES.txt`. Then, on an up-to-date, clean master:
+
 ```sh
-python -m build
-twine upload dist/*
+python scripts/release.py patch --dry-run   # or major, minor, or an explicit 2.0.0
+python scripts/release.py patch
 ```
+
+The script sets `__version__`, replaces "unreleased" with today's date, commits and pushes master, and creates a draft GitHub release tagged with the version at that commit, with the `CHANGES.txt` entry as its notes. A draft creates no tag and triggers nothing. Check it, then publish it on GitHub or with `gh release edit vX.Y.Z --draft=false`.
+
+Publishing starts the Release workflow. It checks that the tag matches `__version__`, builds the wheel and sdist, uploads them to PyPI by trusted publishing (no API token), and attaches them to the release. Read the Docs builds the tag, and `stable` then points at it.
 
 Any issue, pull request, feature request, or general comment is more than welcome.
 
