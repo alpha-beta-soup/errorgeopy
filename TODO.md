@@ -13,10 +13,9 @@ Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 
 ## Housekeeping
 
-- [ ] Merge the modernisation branch to master, tag v2.0.0, and add a PyPI
-      trusted-publishing workflow on tag push. (On hold.)
-- [ ] Read the Docs: project exists but has never built. Set the default
-      branch and re-add the GitHub webhook. (On hold.)
+- [ ] Release v2.0.0: date CHANGES.txt and publish a GitHub release
+      tagged v2.0.0 (the Release workflow publishes to PyPI). Needs the
+      trusted publisher set up on PyPI first. (On hold.)
 
 ## Not doing
 
@@ -35,6 +34,7 @@ Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 
 ## Done
 
+- [x] Merged v2.0.0 to master (#7); Read the Docs builds `latest` from master; Release workflow publishes to PyPI from a GitHub release.
 - [x] Batch report: `batch_report()` per provider across many results (response rates, distance from the medoid of the first choices, odd one out, precision mix, confidence) and between each pair of providers; CLI `--flag 'contradiction>0.3'` triage filter and `--format report` / `report-csv`.
 - [x] Leaving each provider out: `dissent()` and `odd_one_out()`.
 - [x] Silent providers: `asked`, `answered`, `no_match`, `failed` and `response_rate` on results, kept by views (facts of the query; `providers` follows the view), in GeoJSON as FeatureCollection members, and in the CLI text and summary.

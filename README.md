@@ -643,10 +643,13 @@ The roadmap lives in [TODO.md](TODO.md).
 
 ### Releasing
 
+Set `__version__` in `errorgeopy/__init__.py` and date the entry in `CHANGES.txt`, merge to master, then publish a GitHub release tagged with the version (`v2.0.0`):
+
 ```sh
-python -m build
-twine upload dist/*
+gh release create v2.0.0 --target master --title v2.0.0 --notes-file notes.md
 ```
+
+The Release workflow checks that the tag matches `__version__`, builds the wheel and sdist, uploads them to PyPI by trusted publishing (no API token), and attaches them to the release. Read the Docs builds the tag, and `stable` then points at it.
 
 Any issue, pull request, feature request, or general comment is more than welcome.
 
