@@ -1,5 +1,6 @@
 include README.md
 include LICENSE
 include CHANGES.txt
-recursive-include docs *.rst *.py Makefile *.png
+recursive-include docs *.rst *.py Makefile *.svg *.html *.js *.css
 prune docs/_build
+prune docs/__pycache__

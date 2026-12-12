@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "errorgeopy"
 dynamic = ["version"]
 description = "Python geocoding in a disagreeing world"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Richard Law", email = "richard.m.law@gmail.com" }]
 requires-python = ">=3.11"
 keywords = ["geocoding", "geopy", "gis", "spatial", "uncertainty"]
