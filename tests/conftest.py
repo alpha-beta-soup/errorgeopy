@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Iterator
 from typing import Any, TypeVar
 
 import pytest
@@ -109,3 +110,23 @@ def petone() -> list[Candidate]:
             "GoogleV3",
         ),
     ]
+
+
+@pytest.fixture(autouse=True)
+def close_caches(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Closes every Cache a test opened. Left open, a cache's database is
+    closed by the garbage collector some time later, which Python 3.13 and
+    later report as a ResourceWarning in whichever test is running then."""
+    from errorgeopy import cache as cache_module
+
+    opened: list[cache_module.Cache] = []
+    original = cache_module.Cache.__init__
+
+    def tracking_init(self: cache_module.Cache, *args: Any, **kwargs: Any) -> None:
+        original(self, *args, **kwargs)
+        opened.append(self)
+
+    monkeypatch.setattr(cache_module.Cache, "__init__", tracking_init)
+    yield
+    for c in opened:
+        c.close()

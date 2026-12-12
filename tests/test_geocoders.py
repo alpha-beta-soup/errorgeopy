@@ -1200,3 +1200,20 @@ def test_a_provider_without_reverse_is_no_match(petone):
     assert result.asked == ["Has", "Lacks"]
     assert result.no_match == ["Lacks"] and result.failed == []
     assert result.response_rate == 0.5 and len(result) == 1
+
+
+def test_pool_closes_only_the_cache_it_opened(tmp_path: Any) -> None:
+    import sqlite3
+
+    from errorgeopy import Cache
+
+    with GeocoderPool(geocoders=[], cache=str(tmp_path / "own.sqlite")) as pool:
+        assert pool.cache is not None
+        own = pool.cache
+    with pytest.raises(sqlite3.ProgrammingError):
+        len(own)  # closed with the pool
+    given = Cache(str(tmp_path / "given.sqlite"))
+    with GeocoderPool(geocoders=[], cache=given):
+        pass
+    assert len(given) == 0, "a cache passed in stays open"
+    given.close()

@@ -831,11 +831,26 @@ def main(
     except OSError as exc:
         err.write(f"errorgeopy: {exc}\n")
         return 2
+    built = pool is None
     try:
         pool = pool or _build_pool(args)
     except (ConfigError, OSError, ValueError) as exc:
         err.write(f"errorgeopy: {exc}\n")
         return 1
+    try:
+        return _run(pool, queries, args, out, err)
+    finally:
+        if built:
+            pool.close()
+
+
+def _run(
+    pool: GeocoderPool,
+    queries: list[Any],
+    args: argparse.Namespace,
+    out: IO[str],
+    err: IO[str],
+) -> int:
     many: Callable[[Iterable[Any]], Iterator[Any]] = (
         pool.reverse_many if args.command == "reverse" else pool.geocode_many
     )
@@ -844,6 +859,10 @@ def main(
             warnings.simplefilter("ignore")
         else:
             warnings.simplefilter("always")
+            # Python's own resource warnings (an unclosed file or database
+            # found by the garbage collector) are for developers, and are
+            # hidden by default; keep them so.
+            warnings.simplefilter("ignore", ResourceWarning)
 
             def show(message: Warning | str, *_: Any, **__: Any) -> None:
                 err.write(f"warning: {message}\n")

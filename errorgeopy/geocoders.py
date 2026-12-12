@@ -594,10 +594,30 @@ class GeocoderPool:
             ]
         self._geocoders = self._dedupe(wrapped)
         self._cache: Cache | None
+        # A cache opened here from a path is the pool's to close; a Cache
+        # passed in is the caller's.
+        self._owns_cache = not (cache is None or isinstance(cache, Cache))
         if cache is None or isinstance(cache, Cache):
             self._cache = cache
         else:
             self._cache = Cache(cache)
+
+    def close(self) -> None:
+        """Closes the cache if the pool opened it from a path. A
+        :class:`~errorgeopy.Cache` passed in is left open, for its owner to
+        close. The pool can also be used as a context manager::
+
+            with GeocoderPool(cache="geocodes.sqlite") as pool:
+                results = list(pool.geocode_many(addresses))
+        """
+        if self._owns_cache and self._cache is not None:
+            self._cache.close()
+
+    def __enter__(self) -> GeocoderPool:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
     def __str__(self) -> str:
         return "\n".join(g.name for g in self._geocoders)

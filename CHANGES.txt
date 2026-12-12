@@ -269,7 +269,10 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
     setting per provider (full, point or off, with an optional max_age)
     says what may be kept, and is part of the key. The defaults follow the
     providers' terms: ArcGIS and MapBox off, GoogleV3 coordinates only for
-    30 days, HERE full for 30 days, everything else full.
+    30 days, HERE full for 30 days, everything else full. pool.close(),
+    or the pool as a context manager, closes a cache it opened from a
+    path; a Cache passed in is left to its owner. The command line closes
+    its pool, and no longer shows Python's resource warnings.
 
   Tools
   - Tests run without pycountry too (ERRORGEOPY_WITHOUT_PYCOUNTRY=1, also
