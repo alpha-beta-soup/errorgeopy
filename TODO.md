@@ -13,7 +13,6 @@ Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 
 ## Housekeeping
 
-- [ ] Read the Docs: a new webhook with a secret was added 2026-12-12 (ping OK). Confirm the next push to master builds `latest`, then activate the `v2.0.0` tag and build it so `stable` points at the release.
 
 ## Not doing
 
@@ -32,7 +31,7 @@ Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 
 ## Done
 
-- [x] Merged v2.0.0 to master (#7); Read the Docs builds `latest` from master; Release workflow publishes to PyPI from a GitHub release; `scripts/release.py` drafts it. Released v2.0.0 to PyPI (2026-12-12).
+- [x] Merged v2.0.0 to master (#7); Read the Docs builds `latest` from master; Release workflow publishes to PyPI from a GitHub release; `scripts/release.py` drafts it. Released v2.0.0 to PyPI (2026-12-12). Read the Docs builds on push from a webhook with a secret; single-version hosting serves `latest` at the root.
 - [x] Batch report: `batch_report()` per provider across many results (response rates, distance from the medoid of the first choices, odd one out, precision mix, confidence) and between each pair of providers; CLI `--flag 'contradiction>0.3'` triage filter and `--format report` / `report-csv`.
 - [x] Leaving each provider out: `dissent()` and `odd_one_out()`.
 - [x] Silent providers: `asked`, `answered`, `no_match`, `failed` and `response_rate` on results, kept by views (facts of the query; `providers` follows the view), in GeoJSON as FeatureCollection members, and in the CLI text and summary.
