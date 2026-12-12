@@ -1,4 +1,4 @@
-v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+v2.0.0, 2026-12-12 -- Modernisation. Backwards-incompatible.
 
   Requirements and packaging
   - Requires Python >= 3.11, geopy >= 2.4, Shapely >= 2.0, pyproj >= 3.4,
