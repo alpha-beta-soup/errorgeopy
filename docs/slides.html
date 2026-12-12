@@ -100,7 +100,7 @@
     <div class="concept" style="gap:2em">
       <ul class="points">
         <li>The result keeps every provider's answer and reports how far they agree. None is treated as correct.</li>
-        <li>Provider output isn't normalised: "St" and "Street" count as different words, because variation in how addresses are written is one of the things being measured.</li>
+        <li>Provider output is kept as sent. Comparisons ignore case and punctuation, and compare countries and regions by ISO code; otherwise "St" and "Street" count as different words, because variation in how addresses are written is one of the things being measured.</li>
       </ul>
       <ul class="points">
         <li>The measures describe disagreement. An outlying provider may still be the correct one.</li>
