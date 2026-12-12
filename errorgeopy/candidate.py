@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import numpy as np
 import shapely
@@ -239,7 +239,7 @@ class Candidate:
         return self.feature()
 
 
-CandidatesLike = Union[None, Candidate, Iterable[Candidate]]
+CandidatesLike = None | Candidate | Iterable[Candidate]
 C = TypeVar("C", bound="CandidateCollection")
 
 
@@ -1228,7 +1228,7 @@ class CandidateCollection:
             points = self._projected_points()
             shrinks: dict[str, float | None] = {}
             for provider, keep in self._without_each_provider().items():
-                rest = [p for p, k in zip(points, keep) if k]
+                rest = [p for p, k in zip(points, keep, strict=True) if k]
                 if full is None or len(rest) < 2:
                     shrinks[provider] = None
                 else:

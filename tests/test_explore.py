@@ -75,7 +75,7 @@ def test_explore_clusters(high_street):
     m = clusters.explore()
     markers = _of_type(m, folium.CircleMarker)[: len(high_street)]
     fills = [marker.options["fillColor"] for marker in markers]
-    for fill, label in zip(fills, clusters.labels):
+    for fill, label in zip(fills, clusters.labels, strict=True):
         assert fill == (NOISE_COLOUR if label < 0 else COLOURS[label % len(COLOURS)])
     html = m.get_root().render()
     assert "cluster 0" in html

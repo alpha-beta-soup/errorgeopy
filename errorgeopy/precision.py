@@ -21,9 +21,9 @@ Any other provider, and any response a mapping cannot read, is
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from enum import IntEnum
-from typing import Any, Callable
+from typing import Any
 
 from errorgeopy._utils import nested as _get
 

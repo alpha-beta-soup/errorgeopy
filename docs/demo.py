@@ -182,7 +182,7 @@ class Demo:
                     executor.map(lambda g: self._ask(method, g, query), missing)
                 )
             with self._lock:
-                for g, answer in zip(missing, asked):
+                for g, answer in zip(missing, asked, strict=True):
                     self._answers[(method, g.name, key)] = answer
         with self._lock:
             return {g.name: self._answers[(method, g.name, key)] for g in wanted}
@@ -286,7 +286,9 @@ def geocode_payload(
     else:
         clusters = result.clusters(epsilon=epsilon)
     features = clusters.features()
-    for feature, metres, bbox in zip(features, result.medoid_distances, result.bboxes):
+    for feature, metres, bbox in zip(
+        features, result.medoid_distances, result.bboxes, strict=True
+    ):
         feature["properties"]["medoid_distance"] = round(metres)
         feature["properties"]["bbox"] = None if bbox is None else list(bbox)
     medoid = result.medoid
@@ -348,6 +350,7 @@ def reverse_payload(
         result.medoid_distances,
         result.similarities,
         result,
+        strict=True,
     ):
         feature["properties"]["displacement"] = round(away, 1)
         feature["properties"]["medoid_distance"] = round(to_medoid, 1)

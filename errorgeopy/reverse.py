@@ -20,8 +20,7 @@ Fuzzy string matching is provided by rapidfuzz.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Callable
+from collections.abc import Callable, Mapping
 
 from geopy.point import Point as GeopyPoint
 from rapidfuzz import fuzz, process

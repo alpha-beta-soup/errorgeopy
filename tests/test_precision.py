@@ -407,7 +407,9 @@ def test_from_location_uses_service_name():
 
 def test_at_least_and_precisions(high_street):
     levels = [P, N, S, L, R, U, P]
-    candidates = [replace(c, precision=p) for c, p in zip(high_street, levels)]
+    candidates = [
+        replace(c, precision=p) for c, p in zip(high_street, levels, strict=True)
+    ]
     g = Geocode(candidates)
     assert g.precisions == levels
     assert len(g.at_least(Precision.UNKNOWN)) == 7, "unknown admits everything"
@@ -430,7 +432,9 @@ def some_radius(g: Geocode) -> float:
 
 def test_cluster_precision(high_street):
     levels = [S, L, U, P, N, L, R]
-    g = Geocode(replace(c, precision=p) for c, p in zip(high_street, levels))
+    g = Geocode(
+        replace(c, precision=p) for c, p in zip(high_street, levels, strict=True)
+    )
     clusters = g.clusters(epsilon=2000)
     for cluster in clusters:
         assert cluster.precision == max(cluster.members.precisions)

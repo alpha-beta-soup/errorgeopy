@@ -23,8 +23,8 @@ import csv
 import json
 import sys
 import warnings
-from collections.abc import Iterable, Iterator, Sequence
-from typing import IO, Any, Callable, TypeVar
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from typing import IO, Any, TypeVar
 
 from geopy.point import Point as GeopyPoint
 
@@ -495,7 +495,9 @@ def _text_geocode(result: Geocode, args: argparse.Namespace, out: IO[str]) -> No
         out.write("  groups at: " + ", ".join(_fmt_metres(m) for m in merges))
         out.write(f" (natural cut {_fmt_metres(natural)})\n" if natural else "\n")
     width = max(len(c.provider) for c in result)
-    for c, metres, label in zip(result, result.medoid_distances, clusters.labels):
+    for c, metres, label in zip(
+        result, result.medoid_distances, clusters.labels, strict=True
+    ):
         tag = " medoid" if c is medoid else ""
         conf = "" if c.confidence is None else f" {c.confidence:.0%}"
         out.write(
@@ -532,7 +534,9 @@ def _text_reverse(
             "  agreed: " + ", ".join(f"{k} {v}" for k, v in agreed.items()) + "\n"
         )
     width = max(len(c.provider) for c in result)
-    for c, metres, sim in zip(result, result.displacements, result.similarities):
+    for c, metres, sim in zip(
+        result, result.displacements, result.similarities, strict=True
+    ):
         tags = (" nearest" if c is nearest else "") + (
             " consensus" if c is consensus else ""
         )
@@ -548,7 +552,9 @@ def _text_reverse(
 def _rows_geocode(result: Geocode, args: argparse.Namespace) -> Iterator[list[Any]]:
     clusters = result.clusters(epsilon=args.epsilon)
     query = _query_text(result)
-    for c, metres, label in zip(result, result.medoid_distances, clusters.labels):
+    for c, metres, label in zip(
+        result, result.medoid_distances, clusters.labels, strict=True
+    ):
         yield [
             query,
             c.provider,
@@ -567,7 +573,9 @@ def _rows_reverse(
     result: ReverseGeocode, args: argparse.Namespace
 ) -> Iterator[list[Any]]:
     query = _query_text(result)
-    for c, metres, sim in zip(result, result.displacements, result.similarities):
+    for c, metres, sim in zip(
+        result, result.displacements, result.similarities, strict=True
+    ):
         yield [
             query,
             c.provider,
@@ -603,7 +611,7 @@ def _summary_geocode(result: Geocode, args: argparse.Namespace) -> list[Any]:
 def _summary_reverse(result: ReverseGeocode, args: argparse.Namespace) -> list[Any]:
     nearest = result.nearest
     consensus = result.consensus
-    displacements = dict(zip(result, result.displacements))
+    displacements = dict(zip(result, result.displacements, strict=True))
     return [
         _query_text(result),
         len(result),
@@ -721,7 +729,7 @@ def _table(
     def line(cells: Sequence[str]) -> str:
         return "  ".join(
             c.ljust(w) if i in left else c.rjust(w)
-            for i, (c, w) in enumerate(zip(cells, widths))
+            for i, (c, w) in enumerate(zip(cells, widths, strict=True))
         ).rstrip()
 
     return "".join(line(r) + "\n" for r in [header, *rows])

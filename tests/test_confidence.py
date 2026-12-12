@@ -124,7 +124,9 @@ def test_collection_confidences_and_confident(high_street: list[Candidate]) -> N
         )
 
     scores = [0.99, 0.6, None, 0.4, 1.0, None, 0.9]
-    result = Geocode([with_confidence(c, s) for c, s in zip(high_street, scores)])
+    result = Geocode(
+        [with_confidence(c, s) for c, s in zip(high_street, scores, strict=True)]
+    )
     assert result.confidences == scores
     assert result.confident().providers == ["Nominatim", "ArcGIS", "GoogleV3"]
     assert [c.confidence for c in result.confident(0.9)] == [0.99, 1.0, 0.9]

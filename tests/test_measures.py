@@ -184,7 +184,7 @@ def test_distances_across_the_antimeridian() -> None:
     )
     assert g.medoid is not None and g.mbc_radius is not None
     medoid = (g.medoid.point.latitude, g.medoid.point.longitude)
-    for point, metres in zip(FIJI, g.medoid_distances):
+    for point, metres in zip(FIJI, g.medoid_distances, strict=True):
         assert metres == pytest.approx(geodesic(point, medoid).m, abs=1)
     assert 1000 < g.mbc_radius < 1100
     assert g.agreement(2000) == 1.0

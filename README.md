@@ -18,7 +18,7 @@ All hull, circle and cluster computation happens in a local azimuthal equidistan
 
 ## Installation
 
-Requires Python 3.9 or later.
+Requires Python 3.11 or later.
 
 ```sh
 pip install errorgeopy

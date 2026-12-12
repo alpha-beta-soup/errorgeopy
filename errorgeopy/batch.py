@@ -232,7 +232,7 @@ def batch_report(
                     pair_distances.setdefault(key, []).append(float(matrix[i, j]))
         if len(first) >= COMPARABLE:
             odd = first.odd_one_out(distance)
-            for c, metres in zip(first, first.medoid_distances):
+            for c, metres in zip(first, first.medoid_distances, strict=True):
                 t = tallies[c.provider]
                 t.distances.append(metres)
                 t.odd_one_out += c.provider == odd

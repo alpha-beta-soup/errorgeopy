@@ -13,9 +13,9 @@ from __future__ import annotations
 import importlib
 import math
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import ModuleType
-from typing import Any, Callable, TypeVar
+from typing import Any, TypeVar
 
 import numpy as np
 import shapely
@@ -101,6 +101,12 @@ def _transform_func(transformer: Transformer) -> CoordinateTransform:
     array, as ``shapely.transform`` expects."""
 
     def func(coords: NDArray[np.float64]) -> NDArray[np.float64]:
+        if len(coords) == 1:
+            # Some pyproj releases (3.7.1 with NumPy 2) take a one-element
+            # array down their scalar path and convert it with float(),
+            # which NumPy deprecates; give them the scalars themselves.
+            x, y = transformer.transform(float(coords[0, 0]), float(coords[0, 1]))
+            return np.array([[x, y]], dtype=np.float64)
         xs, ys = transformer.transform(coords[:, 0], coords[:, 1])
         return np.column_stack([xs, ys])
 

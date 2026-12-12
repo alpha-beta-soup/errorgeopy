@@ -19,7 +19,7 @@ def same_partition(a: ArrayLike, b: ArrayLike) -> bool:
     if a.shape != b.shape or not np.array_equal(a == -1, b == -1):
         return False
     mapping: dict[int, int] = {}
-    for x, y in zip(a, b):
+    for x, y in zip(a, b, strict=True):
         if x == -1:
             continue
         if mapping.setdefault(x, y) != y:

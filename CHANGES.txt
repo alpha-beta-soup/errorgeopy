@@ -1,7 +1,7 @@
 v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
 
   Requirements and packaging
-  - Requires Python >= 3.9, geopy >= 2.4, Shapely >= 2.0, pyproj >= 3.4,
+  - Requires Python >= 3.11, geopy >= 2.4, Shapely >= 2.0, pyproj >= 3.4,
     scipy >= 1.10, rapidfuzz >= 3.0 (replaces fuzzywuzzy and
     python-Levenshtein). scikit-learn is no longer a dependency.
   - Optional extras: `geopandas` (to_geodataframe()), `map` (explore(),

@@ -237,7 +237,7 @@ def explore(
             )
     if boxes and any(c.bbox is not None for c in candidates):
         group = folium.FeatureGroup(name="Provider boxes", show=False)
-        for candidate, colour in zip(candidates, colours):
+        for candidate, colour in zip(candidates, colours, strict=True):
             if candidate.bbox is None:
                 continue
             west, south, east, north = candidate.bbox
@@ -259,7 +259,9 @@ def explore(
         group.add_to(m)
     if query_point is not None and drawn_query is not None:
         group = folium.FeatureGroup(name="Query")
-        for candidate, colour, metres in zip(candidates, colours, distances):
+        for candidate, colour, metres in zip(
+            candidates, colours, distances, strict=True
+        ):
             folium.PolyLine(  # type: ignore[no-untyped-call]
                 [drawn_query, _latlon(candidate, centre)],
                 color=colour,
@@ -282,7 +284,7 @@ def explore(
 
     markers = folium.FeatureGroup(name="Candidates")
     for index, (candidate, colour, metres) in enumerate(
-        zip(candidates, colours, distances)
+        zip(candidates, colours, distances, strict=True)
     ):
         label = None if labels is None else int(labels[index])
         folium.CircleMarker(
@@ -372,7 +374,7 @@ def _colours(
     ]
     legend: list[tuple[str, str]] = []
     for label in sorted(set(int(label) for label in labels)):
-        members = [c for c, lab in zip(collection, labels) if lab == label]
+        members = [c for c, lab in zip(collection, labels, strict=True) if lab == label]
         names = ", ".join(dict.fromkeys(c.provider for c in members))
         if label < 0:
             legend.append((NOISE_COLOUR, f"noise ({names})"))

@@ -40,10 +40,10 @@ import queue
 import re
 import threading
 import warnings
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import IO, Any, Callable, TypeVar, Union
+from typing import IO, Any, TypeAlias, TypeVar, Union
 
 import geopy.exc
 from geopy.extra.rate_limiter import RateLimiter
@@ -514,7 +514,7 @@ class Geocoder:
         return list(result) if isinstance(result, list) else [result]
 
 
-GeocoderLike = Union[GeopyGeocoder, Geocoder]
+GeocoderLike: TypeAlias = GeopyGeocoder | Geocoder
 CacheLike = Union[None, str, "os.PathLike[str]", Cache]
 
 
@@ -755,7 +755,7 @@ class GeocoderPool:
         failed: list[str] = []
         no_match: list[str] = []
         candidates: list[Candidate] = []
-        for g, outcome in zip(geocoders, outcomes):
+        for g, outcome in zip(geocoders, outcomes, strict=True):
             asked.append(g.name)
             if outcome is None:
                 failed.append(g.name)

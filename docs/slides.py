@@ -285,7 +285,9 @@ def geocode_slide(
     shown = make(result)
     clusters = shown.clusters(epsilon=epsilon)
     features = clusters.features()
-    for i, (feature, away) in enumerate(zip(features, shown.medoid_distances)):
+    for i, (feature, away) in enumerate(
+        zip(features, shown.medoid_distances, strict=True)
+    ):
         feature["properties"].update(
             index=i,
             medoid_distance=round(away, 1),
@@ -379,7 +381,7 @@ def reverse_slide(
     features = result.features()
     consensus = result.consensus
     for i, (feature, away, alike, candidate) in enumerate(
-        zip(features, result.displacements, result.similarities, result)
+        zip(features, result.displacements, result.similarities, result, strict=True)
     ):
         feature["properties"].update(
             index=i,

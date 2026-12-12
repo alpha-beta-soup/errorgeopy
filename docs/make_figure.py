@@ -168,7 +168,7 @@ def main(argv: list[str]) -> int:
         f"<line x1='{fmt(cx - 7)}' y1='{fmt(cy - 7)}' x2='{fmt(cx + 7)}' y2='{fmt(cy + 7)}'/>"
         f"<line x1='{fmt(cx - 7)}' y1='{fmt(cy + 7)}' x2='{fmt(cx + 7)}' y2='{fmt(cy - 7)}'/></g>"
     )
-    for (name, lat, lon, anchor, dx, dy), label in zip(CANDIDATES, labels):
+    for (name, lat, lon, anchor, dx, dy), label in zip(CANDIDATES, labels, strict=True):
         px, py = xy(lon, lat)
         colour = COLOURS[label % len(COLOURS)]
         out.append(

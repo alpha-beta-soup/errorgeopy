@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable
-from typing import Optional
 
 import numpy as np
 import pytest
@@ -59,7 +58,7 @@ def _longitudes(geom: BaseGeometry) -> list[float]:
 
 
 # The shapes, each with how to build it in the local projection, unsplit.
-Shape = Callable[[Geocode], Optional[BaseGeometry]]
+Shape = Callable[[Geocode], BaseGeometry | None]
 Local = Callable[[Geocode], BaseGeometry]
 
 SHAPES: list[tuple[str, Shape, Local]] = [

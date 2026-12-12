@@ -19,9 +19,9 @@ circles and clusters is done in a local projection in metres.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Generic, Literal, Union
+from typing import TYPE_CHECKING, Any, Generic, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 ClusterMethodName = Literal["dbscan", "hierarchical"]
 ClusterFunction = Callable[[NDArray[np.float64]], NDArray[np.int64]]
-ClusterMethod = Union[ClusterMethodName, ClusterFunction]
+ClusterMethod = ClusterMethodName | ClusterFunction
 """How to cluster: the name of a built-in method, or a function taking an
 ``(n, 2)`` array of coordinates in metres and returning ``(n,)`` integer
 labels, with ``-1`` for noise."""
@@ -245,7 +245,9 @@ class GeocodeClusters(Generic[C]):
         ``-1``.
         """
         return self._geocode._new(
-            c for c, label in zip(self._geocode, self.labels) if label == -1
+            c
+            for c, label in zip(self._geocode, self.labels, strict=True)
+            if label == -1
         )
 
     @property
@@ -270,7 +272,7 @@ class GeocodeClusters(Generic[C]):
         (the label, ``-1`` for noise) properties."""
         return [
             c.feature(cluster=int(label), **self._geocode._query_property())
-            for c, label in zip(self._geocode, self.labels)
+            for c, label in zip(self._geocode, self.labels, strict=True)
         ]
 
     @property

@@ -387,7 +387,7 @@ def test_rate_limit_spaces_calls():
     g = Geocoder.from_instance(fake, {"limits": {"min_delay_seconds": 0.05}})
     for _ in range(3):
         g.call("geocode", "q")
-    gaps = [b - a for a, b in zip(fake.times, fake.times[1:])]
+    gaps = [b - a for a, b in zip(fake.times, fake.times[1:], strict=False)]
     assert all(gap >= 0.045 for gap in gaps), gaps
     assert g.limiter is g.limiter, "one limiter per geocoder"
 
@@ -1049,7 +1049,7 @@ def test_concurrency_keeps_the_rate_limit(high_street):
     pool = GeocoderPool(geocoders=[Geocoder("A", limits, slow)])
     list(pool.geocode_many([f"q{i}" for i in range(8)]))
     starts = sorted(slow.times)
-    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    gaps = [b - a for a, b in zip(starts, starts[1:], strict=False)]
     # Timed inside the geocoder, after the limiter, so a thread switch can
     # shorten one gap a little; without the limiter they would all be ~0.
     assert min(gaps) >= 0.02, gaps

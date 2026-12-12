@@ -83,7 +83,7 @@ def test_medoid_distances(high_street):
     # distances in the local projection agree with geodesic distances
     geod = Geod(ellps="WGS84")
     medoid = some(loc.medoid).point
-    for c, d in zip(high_street, distances):
+    for c, d in zip(high_street, distances, strict=True):
         _, _, expected = geod.inv(
             medoid.longitude, medoid.latitude, c.point.longitude, c.point.latitude
         )

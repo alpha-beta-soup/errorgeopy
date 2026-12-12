@@ -28,8 +28,8 @@ mapping.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any, Callable
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 from errorgeopy._utils import finite_number as _number
 from errorgeopy._utils import nested as _get

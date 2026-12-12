@@ -24,8 +24,8 @@ the ``country`` and ``region`` names.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any, Callable
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from errorgeopy import iso
 from errorgeopy._utils import nested as _get
