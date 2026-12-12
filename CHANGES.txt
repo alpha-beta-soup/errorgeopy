@@ -286,15 +286,15 @@ v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
   - --flag METRIC<VALUE or METRIC>VALUE (also <=, >=), repeatable, writes
     only the queries meeting any of the conditions, measured on the view
     after the other filters: agreement, contradiction, entropy (cluster
-    entropy), radius (bounding radius, metres), response (response rate)
-    providers (how many have a candidate) and, for reverse geocoding,
-    similarity (how alike the addresses are). A measure undefined for a
-    query never meets a condition. The same conditions are available in
-    Python as errorgeopy.Condition (Condition.parse(text), .met(result,
-    distance)), with METRICS listing the measures. --format report prints how each
-    provider fared across the batch, with the median distance between
-    each pair's first choices, and --format report-csv the same as one row
-    per provider.
+    entropy), radius (bounding radius, metres), response (response
+    rate), providers (how many have a candidate) and, for reverse
+    geocoding, similarity (how alike the addresses are). A measure
+    undefined for a query never meets a condition. The same conditions
+    are available in Python as errorgeopy.Condition (Condition.parse(text),
+    .met(result, distance)), with METRICS listing the measures. --format
+    report prints how each provider fared across the batch, with the
+    median distance between each pair's first choices, and --format
+    report-csv the same as one row per provider.
   - explore() on results and on clusters, behind the `map` extra: a
     folium map of the candidates coloured by provider or cluster, with
     the medoid, bounding circle, convex hull, covariance ellipse (95%),
