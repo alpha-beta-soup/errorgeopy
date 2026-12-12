@@ -1,6 +1,8 @@
 include README.md
 include LICENSE
 include CHANGES.txt
-recursive-include docs *.rst *.py Makefile *.svg *.html *.js *.css
-prune docs/_build
-prune docs/__pycache__
+include docs/Makefile docs/conf.py
+recursive-include docs *.rst *.svg
+include tests/__init__.py tests/conftest.py tests/config.yml
+# These need docs/demo.py, docs/slides.py or scripts/, which the sdist leaves out.
+exclude tests/test_demo.py tests/test_slides.py tests/test_release_script.py

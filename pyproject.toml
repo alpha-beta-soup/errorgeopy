@@ -89,7 +89,7 @@ select = ["E", "F", "W", "I", "B", "UP"]
 python_version = "3.11"
 strict = true
 warn_unreachable = true
-files = ["errorgeopy", "tests", "docs/make_figure.py", "docs/make_dendrogram.py", "docs/demo.py", "docs/slides.py"]
+files = ["errorgeopy", "tests", "docs/make_figure.py", "docs/make_dendrogram.py", "docs/demo.py", "docs/slides.py", "scripts/release.py"]
 
 [[tool.mypy.overrides]]
 module = ["geopy.*", "shapely.*", "scipy.*", "geopandas.*", "folium.*"]

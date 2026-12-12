@@ -13,8 +13,8 @@ Nothing queued. Candidates, from the review and ideas pass (Dec 2026):
 
 ## Housekeeping
 
-- [ ] Release v2.0.0: date CHANGES.txt and publish a GitHub release
-      tagged v2.0.0 (the Release workflow publishes to PyPI). Needs the
+- [ ] Release v2.0.0: `python scripts/release.py 2.0.0`, then publish
+      the draft release (the Release workflow publishes to PyPI). Needs the
       trusted publisher set up on PyPI first. (On hold.)
 
 ## Not doing
