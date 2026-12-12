@@ -1,29 +1,43 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
-*.pyc
+*.py[cod]
 
 # Distribution / packaging
-.Python
-env/
 build/
 dist/
-bin/
 *.egg-info/
+.eggs/
 
 # Unit test / coverage reports
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+coverage.svg
 htmlcov/
 .tox/
 .cache
+.ruff_cache/
 
 # Sphinx documentation
+docs/_build/
 docs/build/
 
-# virtual environment
+# virtual environments
+.venv/
 venv/
+env/
 
 # Geocoding API tokens and settings (private)
 configuration.yml
 
-# Other
-.wireframe/
-.eggs/
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# local secrets and provider configuration
+.env
+config.local.yml
+# geocoding caches (providers' results)
+*.sqlite

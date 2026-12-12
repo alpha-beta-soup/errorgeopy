@@ -1,3 +1,5 @@
 include README.md
 include LICENSE
-recursive-include docs *.html *.css *.png *.gif
+include CHANGES.txt
+recursive-include docs *.rst *.py Makefile *.png
+prune docs/_build

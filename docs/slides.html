@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>errorgeopy</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="slides.css">
+</head>
+<body>
+<main class="deck">
+
+<!-- 1 -->
+<section class="slide title-slide" data-title="errorgeopy">
+  <div class="hero">
+    <div>
+      <div class="kicker">Python · geopy · several providers at once</div>
+      <h1>errorgeopy</h1>
+      <div class="tag">Geocoding in a disagreeing world</div>
+      <p class="lede">Geocode with several providers and measure how much their answers disagree.</p>
+      <p class="muted small">The examples query <span id="title-providers">the free providers</span> live. The arrow keys move between slides.</p>
+    </div>
+    <svg viewBox="0 0 400 320" aria-hidden="true">
+      <circle cx="205" cy="160" r="122" fill="none" stroke="#0d6b6b" stroke-width="1.5" stroke-dasharray="5 5"/>
+      <circle cx="205" cy="160" r="44" fill="#e1efed" stroke="none"/>
+      <g stroke="#fff" stroke-width="2">
+        <circle cx="190" cy="148" r="9" fill="#0072B2"/>
+        <circle cx="214" cy="170" r="9" fill="#D55E00"/>
+        <circle cx="224" cy="141" r="9" fill="#009E73"/>
+        <circle cx="200" cy="182" r="9" fill="#0072B2"/>
+        <circle cx="114" cy="241" r="9" fill="#009E73"/>
+        <circle cx="300" cy="84" r="9" fill="#D55E00"/>
+      </g>
+      <circle cx="214" cy="170" r="16" fill="none" stroke="#1b1f24" stroke-width="2"/>
+      <text x="205" y="25" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" fill="#5f6670">minimum bounding circle</text>
+      <text x="246" y="210" font-family="ui-monospace, monospace" font-size="12" fill="#1b1f24">medoid</text>
+    </svg>
+  </div>
+</section>
+
+<!-- 2 -->
+<section class="slide" data-title="The problem">
+  <header><div class="kicker">The problem</div><h2>A single geocode has no error bar</h2></header>
+  <div class="body concept">
+    <div>
+      <p class="lede">An address goes in and a coordinate pair comes out. The coordinates don't say how confident the geocoder was.</p>
+      <ul class="points">
+        <li>Providers often resolve the same string to different places, for example a building for one and the middle of the street for another.</li>
+        <li>They use different data and different matching rules.</li>
+        <li>Anything computed from a single geocoder's point, such as a distance or a catchment, has no way to account for that uncertainty.</li>
+      </ul>
+      <p class="muted">Comparing several providers gives an estimate of the uncertainty, which a single provider can't supply.</p>
+    </div>
+    <svg viewBox="0 0 520 380" role="img" aria-label="One address, one geocoder, one confident point; the same address with three providers gives three points">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a9099"/></marker></defs>
+      <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#1b1f24">
+        <text x="0" y="18" font-weight="600" fill="#5f6670" font-size="12">ONE GEOCODER</text>
+        <rect x="0" y="32" width="150" height="40" rx="5" fill="#fffdf8" stroke="#ddd7ca"/>
+        <text x="75" y="57" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5">"High Street, Lower Hutt"</text>
+        <line x1="152" y1="52" x2="200" y2="52" stroke="#8a9099" marker-end="url(#arr)"/>
+        <rect x="204" y="32" width="90" height="40" rx="5" fill="#fffdf8" stroke="#ddd7ca"/><text x="249" y="57" text-anchor="middle">geocoder</text>
+        <line x1="296" y1="52" x2="340" y2="52" stroke="#8a9099" marker-end="url(#arr)"/>
+        <circle cx="356" cy="52" r="8" fill="#0072B2" stroke="#fff" stroke-width="2"/>
+        <text x="372" y="49" font-family="ui-monospace, monospace" font-size="11">-41.20912, 174.90801</text>
+        <text x="372" y="65" fill="#5f6670" font-size="11.5">no indication of accuracy</text>
+
+        <text x="0" y="128" font-weight="600" fill="#5f6670" font-size="12">SEVERAL PROVIDERS</text>
+        <rect x="0" y="210" width="150" height="40" rx="5" fill="#fffdf8" stroke="#ddd7ca"/>
+        <text x="75" y="235" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5">"High Street, Lower Hutt"</text>
+        <g stroke="#8a9099" fill="none" marker-end="url(#arr)">
+          <path d="M152,230 C180,230 180,165 204,165"/><path d="M152,230 L204,230"/><path d="M152,230 C180,230 180,295 204,295"/>
+        </g>
+        <rect x="206" y="148" width="96" height="34" rx="5" fill="#fffdf8" stroke="#0072B2"/><text x="254" y="170" text-anchor="middle">Nominatim</text>
+        <rect x="206" y="213" width="96" height="34" rx="5" fill="#fffdf8" stroke="#D55E00"/><text x="254" y="235" text-anchor="middle">ArcGIS</text>
+        <rect x="206" y="278" width="96" height="34" rx="5" fill="#fffdf8" stroke="#009E73"/><text x="254" y="300" text-anchor="middle">Photon</text>
+        <rect x="336" y="140" width="184" height="180" rx="6" fill="#ece8de"/>
+        <path d="M346,300 L510,170 M352,190 L505,300 M420,145 L440,318" stroke="#fffdf8" stroke-width="5"/>
+        <circle cx="430" cy="232" r="70" fill="none" stroke="#0d6b6b" stroke-dasharray="4 4"/>
+        <circle cx="392" cy="270" r="8" fill="#0072B2" stroke="#fff" stroke-width="2"/>
+        <circle cx="446" cy="222" r="8" fill="#D55E00" stroke="#fff" stroke-width="2"/>
+        <circle cx="470" cy="190" r="8" fill="#009E73" stroke="#fff" stroke-width="2"/>
+        <text x="428" y="352" text-anchor="middle" fill="#5f6670" font-size="11.5">three answers, kilometres apart</text>
+        <text x="428" y="368" text-anchor="middle" fill="#0d6b6b" font-size="11.5" font-weight="600">their spread estimates the uncertainty</text>
+      </g>
+    </svg>
+  </div>
+</section>
+
+<!-- 3 -->
+<section class="slide" data-title="The idea">
+  <header><div class="kicker">The idea</div><h2>Treat the answers as a sample and measure their spread</h2></header>
+  <div class="body">
+    <div class="steps">
+      <div class="step"><b>1. Ask several</b>Run one query against a pool of providers through geopy: the free, keyless defaults or your own keyed ones. Each provider may give several ranked answers.</div>
+      <div class="step"><b>2. Keep everything</b>Every answer becomes a <code>Candidate</code> that remembers its provider, rank, claimed precision, confidence, bounding box and address parts.</div>
+      <div class="step"><b>3. Measure</b>Treat the candidates as one uncertain result: where they centre, how far they spread, whether they contradict each other, who dissents, and who did not answer.</div>
+    </div>
+    <blockquote class="pull">Measure providers, don't correct them.</blockquote>
+    <div class="concept" style="gap:2em">
+      <ul class="points">
+        <li>The result keeps every provider's answer and reports how far they agree. None is treated as correct.</li>
+        <li>Provider output is kept as sent. Comparisons ignore case and punctuation, and compare countries and regions by ISO code; otherwise "St" and "Street" count as different words, because variation in how addresses are written is one of the things being measured.</li>
+      </ul>
+      <ul class="points">
+        <li>The measures describe disagreement. An outlying provider may still be the correct one.</li>
+        <li>What to do about a disagreement is up to you, for example having someone check the query.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 4 -->
+<section class="slide" data-title="One query" data-kind="basic">
+  <header><div class="kicker">Simplest example</div><h2>One query, every answer</h2></header>
+  <div class="body split">
+    <div class="side">
+      <p class="lede">Each provider returns a ranked list of answers. Each answer is a candidate, coloured by provider; rank 0 is the provider's first choice.</p>
+      <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
+      <div class="chips" data-suggest="10 Downing Street, London|Brandenburger Tor, Berlin|Petone|Victoria Street"></div>
+      <div class="status"></div>
+      <div class="stats"></div>
+      <pre class="code"></pre>
+    </div>
+    <div class="main">
+      <div class="map"></div>
+      <div class="panel table"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 -->
+<section class="slide" data-title="Where is it?" data-kind="where">
+  <header><div class="kicker">Locating the result</div><h2>A representative answer and the spread around it</h2></header>
+  <div class="body split">
+    <div class="side">
+      <p class="lede">The <b>medoid</b> is the answer with the least total distance to the others, so it is always one of the actual answers. <b>central</b> is the answer nearest the centroid, which can fall between two groups. The <b>minimum bounding circle</b> holds every answer; <b>agreement(d)</b> is the share within <i>d</i> metres of the medoid.</p>
+      <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
+      <div class="chips" data-suggest="High Street, Lower Hutt|Main Street|Petone|Brandenburger Tor, Berlin"></div>
+      <div class="slider"><label for="where-d">agreement distance <i>d</i></label><output></output><input id="where-d" type="range" min="0" max="100" step="1"></div>
+      <div class="status"></div>
+      <div class="stats"></div>
+      <pre class="code"></pre>
+    </div>
+    <div class="main">
+      <div class="map"></div>
+      <div class="legend"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 6 -->
+<section class="slide" data-title="Views" data-kind="views">
+  <header><div class="kicker">Views</div><h2>Filtering the answers</h2></header>
+  <div class="body split">
+    <div class="side">
+      <p class="lede">Filters return a result of the same type, so they can be chained and any measure applied to the output. <code>first_choices()</code> keeps one answer per provider; precision filters keep answers of comparable precision. Click a row to map that view.</p>
+      <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
+      <div class="chips" data-suggest="Petone|High Street, Lower Hutt|Springfield"></div>
+      <div class="status"></div>
+      <pre class="code"></pre>
+    </div>
+    <div class="main">
+      <div class="map"></div>
+      <div class="panel table"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 -->
+<section class="slide" data-title="Clusters" data-kind="clusters">
+  <header><div class="kicker">When providers split</div><h2>Clusters: groups of answers that agree</h2></header>
+  <div class="body split">
+    <div class="side">
+      <p class="lede">An ambiguous query can match several places. DBSCAN groups candidates within <i>epsilon</i> metres of each other, and each cluster has its own medoid. On this map, colour shows the cluster.</p>
+      <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
+      <div class="chips" data-suggest="Springfield|High Street, Lower Hutt|Richmond|Victoria"></div>
+      <div class="slider"><label for="clusters-e">neighbourhood <i>epsilon</i></label><output></output><input id="clusters-e" type="range" min="0" max="100" step="1"></div>
+      <div class="status"></div>
+      <div class="stats"></div>
+      <div class="panel list"></div>
+      <pre class="code"></pre>
+    </div>
+    <div class="main map-only">
+      <div class="map"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 8 -->
+<section class="slide" data-title="Who disagrees" data-kind="dissent">
+  <header><div class="kicker">Who disagrees, and who answered</div><h2>Contradiction, dissent and the odd one out</h2></header>
+  <div class="body split">
+    <div class="side">
+      <p class="lede"><b>Contradiction</b> is the share of pairs further apart than both providers' claimed precision allows. <b>Dissent</b> measures how much the remaining answers tighten when each provider is left out in turn. Measured on first choices, so each provider counts once.</p>
+      <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
+      <div class="chips" data-suggest="Victoria|Hamilton|Richmond|Petone|Wellington"></div>
+      <div class="status"></div>
+      <div class="stats"></div>
+      <pre class="code"></pre>
+    </div>
+    <div class="main">
+      <div class="map"></div>
+      <div class="panel table"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 -->
+<section class="slide" data-title="Reverse" data-kind="reverse">
+  <header><div class="kicker">Reverse geocoding</div><h2>A point in, address strings out</h2></header>
+  <div class="body split">
+    <div class="side">
+      <p class="lede">Providers describe the same point with different address strings. The <b>consensus</b> is the wording most similar to the others; <b>similarity</b> is how alike the wordings are. <b>extract(expectation)</b> ranks the answers against an address you expected. Click the map to choose a point.</p>
+      <form class="query">
+        <input type="text" name="point" aria-label="Latitude, longitude" style="flex:0 1 13em">
+        <input type="text" name="expect" aria-label="Expected address" placeholder="expected address">
+        <button>Reverse</button>
+      </form>
+      <div class="status"></div>
+      <div class="stats"></div>
+      <div class="panel extract"></div>
+      <pre class="code"></pre>
+    </div>
+    <div class="main">
+      <div class="map"></div>
+      <div class="panel table"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 10 -->
+<section class="slide" data-title="Address parts" data-kind="parts">
+  <header><div class="kicker">Address parts</div><h2>Agreement on each part of the address</h2></header>
+  <div class="body split">
+    <div class="side">
+      <p class="lede">Providers report the parts of an address (house number, street, suburb, city, region, postcode, country) in their own structures; errorgeopy reads them into one set of keys. Comparing part by part means a shared word in different parts never counts as agreement. This slide uses each provider's first choice.</p>
+      <form class="query"><input type="text" name="q" aria-label="Address"><button>Geocode</button></form>
+      <div class="chips" data-suggest="2A Tory Street, Petone|10 Downing Street, London|Marienplatz, München|350 Fifth Avenue, New York"></div>
+      <div class="status"></div>
+      <div class="stats"></div>
+      <pre class="code"></pre>
+    </div>
+    <div class="main map-only">
+      <div class="panel tall table"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 11 -->
+<section class="slide" data-title="Bulk" data-kind="batch">
+  <header><div class="kicker">Bulk</div><h2>Across a batch: how each provider fares</h2></header>
+  <div class="body split">
+    <div class="side">
+      <p class="lede">Over many queries, patterns show up in how each provider compares with the others. <code>batch_report()</code> measures each provider's first choice against the medoid of the first choices, query by query.</p>
+      <form class="query column">
+        <label class="field" for="batch-q">queries, one per line</label>
+        <textarea id="batch-q" name="queries" rows="8"></textarea>
+        <label class="field" for="batch-f">flag a query when any of these holds (as <code>--flag</code>)</label>
+        <input id="batch-f" type="text" name="flags">
+        <button>Run batch</button>
+      </form>
+      <div class="status"></div>
+      <pre class="code"></pre>
+    </div>
+    <div class="main stack">
+      <div class="panel providers"></div>
+      <div class="panel pairs"></div>
+      <div class="panel tall rows"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 12 -->
+<section class="slide" data-title="What the batch says" data-kind="conclusions">
+  <header><div class="kicker">Summary</div><h2>Conclusions from this batch</h2></header>
+  <div class="body" style="overflow-y:auto">
+    <div class="status"></div>
+    <ol class="conclusions"></ol>
+    <div class="caveat"></div>
+    <p class="muted small" style="margin-top:1em">Sentences are written from the numbers on the previous slide each time the batch runs; change the queries there and they change here.</p>
+  </div>
+</section>
+
+<!-- 13 -->
+<section class="slide" data-title="Getting started" data-kind="start">
+  <header><div class="kicker">Getting started</div><h2>Try it on your own addresses</h2></header>
+  <div class="body cols3">
+    <div>
+      <h3>Install</h3>
+      <pre class="code">pip install errorgeopy
+pip install "errorgeopy[map]"        <span class="c"># folium maps</span>
+pip install "errorgeopy[geopandas]"  <span class="c"># GeoDataFrames</span></pre>
+      <h3 style="margin-top:1em">Python</h3>
+      <pre class="code python"></pre>
+    </div>
+    <div>
+      <h3>Command line</h3>
+      <pre class="code cli"></pre>
+      <p class="small muted" style="margin-top:0.6em"><code>--flag</code> writes only the queries that meet a condition; <code>--format report</code> prints the per-provider table and the pairwise medians from <code>batch_report()</code>.</p>
+    </div>
+    <div>
+      <h3>See more</h3>
+      <ul class="points">
+        <li><code>python docs/demo.py</code>: an interactive map with every measure, sliders and a clustering tree.</li>
+        <li><code>python docs/slides.py</code>: this deck. <code>--config</code> for your own providers, <code>--cache</code> to keep responses.</li>
+        <li>README: precision, confidence, bounding boxes, hierarchical clustering, caching, rate limits and async use.</li>
+        <li>Check each provider's terms of use. Nominatim allows one request per second and requires an identifying user agent; the pool handles both.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<nav class="bar">
+  <button class="prev" aria-label="Previous slide">&larr;</button>
+  <div class="dots"></div>
+  <button class="next" aria-label="Next slide">&rarr;</button>
+  <span class="count"></span>
+  <span class="keys">&larr; &rarr; keys</span>
+</nav>
+</main>
+<script src="slides.js"></script>
+</body>
+</html>

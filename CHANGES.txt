@@ -1,3 +1,320 @@
-v0.0.4, 2016-09-09 -- Reverse geocoding; fuzzy string matching; longest common substring; tests.
-v1.0.0, 2016-10-30 -- Packaging.
+v2.0.0, unreleased -- Modernisation. Backwards-incompatible.
+
+  Requirements and packaging
+  - Requires Python >= 3.11, geopy >= 2.4, Shapely >= 2.0, pyproj >= 3.4,
+    scipy >= 1.10, rapidfuzz >= 3.0 (replaces fuzzywuzzy and
+    python-Levenshtein). scikit-learn is no longer a dependency.
+  - Optional extras: `geopandas` (to_geodataframe()), `map` (explore(),
+    with folium) and `countries` (pycountry, for country and region codes).
+  - Packaging moved to pyproject.toml; CI moved from Travis to GitHub
+    Actions; tox dropped in favour of plain pytest. Tests no longer need
+    the network by default: live-service tests are marked "network" and
+    run weekly.
+  - Fully type-annotated, with a py.typed marker and mypy --strict in CI.
+  - Concave hulls and minimum bounding circles use Shapely's built-ins.
+    The vendored GPL smallestenclosingcircle module and the custom
+    Delaunay alpha-shape code are removed. utils is now the private module
+    _utils.
+
+  Results and provenance
+  - candidates returns a copy, so changing it cannot leave cached
+    measures stale, and a Candidate copies the components dict it is
+    given rather than filling in the caller's.
+  - Every result is a Candidate: a geopy Location plus the name of the
+    provider that produced it and its rank within that provider's
+    results. Location is renamed Geocode and Address is renamed
+    ReverseGeocode (both subclasses of CandidateCollection);
+    LocationClusters is renamed GeocodeClusters. Iterating a result yields
+    Candidate objects, and results must be built from Candidates, not bare
+    geopy locations.
+  - The geometry (multipoint, centroid, medoid, medoid_distances, mbc,
+    mbc_radius, convex_hull, concave_hull(), agreement(), clusters() and
+    everything below) lives on CandidateCollection, so ReverseGeocode has
+    it too, over the points of the matched features. medoid replaces
+    most_central_location and returns the Candidate rather than a point;
+    it is a true medoid (least total distance to the others), so a stray
+    answer between two groups no longer anchors agreement(),
+    medoid_distances and the medoid circle. central is the candidate
+    nearest the centroid, as most_central_location was.
+  - Hulls, bounding circles, centroids and clusters are computed in a
+    local azimuthal equidistant projection in metres instead of raw
+    degrees, and returned in WGS84. New: mbc_radius (metres). The
+    projection is centred on the circular mean of the longitudes, so
+    answers either side of the 180th meridian are measured correctly.
+    Shapes returned in WGS84 that cross that meridian (hulls, the
+    bounding circle, ellipse and medoid circle) are split there into a
+    MultiPolygon (or MultiLineString), every longitude from -180 to 180,
+    as GeoJSON (RFC 7946) asks; shapes that do not cross are unchanged.
+    explore() draws them joined up, with markers, boxes and the query
+    point beside them (at 180.01 rather than -179.99).
+  - Anything that takes parameters is a method, and anything that does
+    not is a property: concave_hull(ratio, allow_holes) and
+    clusters(method, **kwargs) are methods, and the get_concave_hull and
+    get_clusters names are gone. Geocode, ReverseGeocode and
+    GeocodeClusters are iterable; equality compares length as well as
+    members.
+  - Views that return a collection of the same type, and so compose:
+    providers and by_provider(); first_choices(), each provider's
+    best-ranked candidate in the collection, so that after a filter it is
+    each provider's best answer that passed, and first_choices(precision),
+    its best answer of exactly that precision; at_least(precision),
+    at_most(precision) and exactly(precision); confident(threshold).
+  - GeoJSON. __geo_interface__ on Candidate (a Feature with provider,
+    rank, address, precision and confidence properties), on collections (a
+    FeatureCollection) and on GeocodeClusters (with a cluster label per
+    feature); to_geojson() serialises them. Results carry their query
+    (CandidateCollection.query), which also appears in features.
+  - to_geodataframe() on results and on clusters, behind the `geopandas`
+    extra: one row per candidate with the GeoJSON properties as columns.
+
+  What each provider claims
+  - Match precision. Candidate.precision normalises each provider's claim
+    about how precisely it located the query (ArcGIS Addr_type, Google
+    location_type, Nominatim place_rank, Photon type, and others) to the
+    ordered Precision scale: POINT, INTERPOLATED, STREET, LOCALITY,
+    REGION, UNKNOWN. Collections gain precisions; Cluster gains precision
+    (its best member). Mappings for Nominatim, Photon, ArcGIS,
+    Geocode.earth (and so Pelias), OpenCage, HERE, MapBox and Geocodio are
+    tested against recorded live responses; GoogleV3 follows its
+    documentation. register_precision() adds mappings for other services.
+  - Match confidence. Candidate.confidence is the provider's own match
+    score normalised to 0..1 (ArcGIS, Pelias, Geocode.earth, HERE, Mapbox,
+    Geocodio, OpenCage, BANFrance, DataBC), None for providers without
+    one; confidences, Cluster.confidence and register_confidence().
+  - Two free, keyless official geocoders are mapped for precision,
+    confidence and components, tested against recorded live responses:
+    BANFrance (France's Base Adresse Nationale) and DataBC (the BC
+    Address Geocoder). They are regional, so not in the default pool.
+    BAN's department and region are read from its context, and its
+    department code is checked and rolled up to the ISO region (80 to
+    FR-HDF). DataBC's score is its precision points less fault
+    penalties, so its confidence is 100 less the penalties: an exact
+    match on a town is certain, and the precision says it is a town.
+    Both are open data (Licence Ouverte 2.0; Open Government Licence -
+    British Columbia), so cached in full. A geopy geocoder with no reverse
+    method at all (DataBC) now counts as no match in pool.reverse rather
+    than raising AttributeError.
+  - Bounding boxes. Candidate.bbox is the box the provider sent with the
+    answer, (west, south, east, north), read from Nominatim, Photon,
+    ArcGIS, Google, Pelias, Geocode.earth, OpenCage, HERE and Mapbox;
+    bboxes, bbox_union, bbox_intersection and bbox_coverage(k) (where at
+    least k boxes overlap) on collections; register_bbox().
+  - Address components. Candidate.components holds the house number,
+    street, locality, city, subregion, region, postcode and country as the
+    provider reported them, with subregion_code, region_code and
+    country_code, read from the raw response by a per-service mapping
+    (register_components() adds one). Collections expose components (per
+    component, per candidate), component_agreement() (the share agreeing
+    on each part) and agreed_components (the parts every candidate agrees
+    on, with their values); COMPARED_COMPONENTS lists the parts they
+    compare. Geocode.earth's suburb and city are read per country, as
+    recorded across 20-odd countries: New Zealand and Australia put the
+    suburb in `locality`, unlike the rest.
+  - Country and region codes (errorgeopy.iso). country_code is ISO 3166-1
+    alpha-2 and region_code the first-level ISO 3166-2 subdivision, read
+    from the codes each provider sends and, with the `countries` extra,
+    checked, converted from three-letter and short forms, looked up from
+    names where none was sent, and rolled up from lower levels (ES-B to
+    ES-CT). Geocode.earth's macroregion is read as its region, since its
+    region is a level lower (London, not England). Country and region are
+    compared by code, so "Deutschland" and "Germany" agree.
+  - The level below the region is kept as the subregion and
+    subregion_code components (Candidate.subregion and .subregion_code,
+    subregions and subregion_codes on collections) but not compared,
+    since providers' second levels differ in kind.
+  - The pool asks Nominatim for addressdetails, and ArcGIS for Addr_type
+    and its address fields (including Subregion, Country and RegionAbbr)
+    unless the configuration sets out_fields itself. ArcGIS's place-name
+    answers no longer lose their region and country.
+
+  Measuring disagreement
+  - Agreement score. agreement(distance) is the share of candidates
+    within distance metres of the medoid, a dimensionless companion to
+    mbc_radius; medoid_distances gives the distances it is built from.
+  - ellipse(p) and ellipse_axes(p): the covariance (standard deviational)
+    ellipse of the answers, and its semi-axes in metres and bearing as an
+    Ellipse, to show which way they disagree. medoid_radius(share) and
+    medoid_circle(share): the circle about the medoid that takes in a
+    share of the answers, which outliers left outside it cannot move.
+  - Unitless measures. contradiction(): the share of pairs of answers
+    further apart than their providers' claimed radii allow;
+    claimed_radii(typical) and displacement_ratios(typical) behind it. A
+    claimed radius is half the diagonal of the provider's bounding box but
+    at least TYPICAL_RADII for the answer's precision (typical=None for
+    boxes only). cluster_entropy(): normalised entropy of the clusters at
+    the natural cut, 0 all together to 1 all apart. The natural cut has a
+    noise floor, min_distance, by default noise_floor(): twice the
+    smallest claimed radius. Merges below it are not structure, so
+    answers closer than the providers claim to resolve are one cluster
+    (three rooftops a metre apart score 0, not 0.58); min_distance=0
+    counts every merge.
+  - Leaving each provider out. dissent(distance) gives, for each
+    provider, a Dissent: how much mbc_radius shrinks, agreement(distance)
+    rises and contradiction() falls without that provider's answers (None
+    where undefined), most dissenting first. odd_one_out(distance) names
+    the provider whose removal shrinks the bounding circle most, when it
+    stands out from the others by more than distance / 2 metres; None
+    with fewer than three providers.
+  - Clustering is reimplemented on scipy: DBSCAN (epsilon and min_samples
+    in metres; noise exposed as GeocodeClusters.noise) and agglomerative
+    hierarchical clustering (any scipy linkage, cut by distance or count,
+    or with neither at the natural distance). Mean shift and affinity
+    propagation are removed. Custom clustering functions over an (n, 2)
+    array of metres are accepted. Clusters are sorted largest first and
+    relabelled from 0; GeocodeClusters.labels gives the label of every
+    candidate. clusters() always returns a GeocodeClusters (empty for no
+    candidates); a single candidate goes through the method too, so with
+    min_samples above 1 it is noise. GeocodeClusters.medoids lists each
+    cluster's medoid.
+  - Cluster is a frozen dataclass with __len__, generic in the collection
+    type. Cluster.location is now Cluster.members; Cluster.providers
+    ("which providers agree") and Cluster.medoid are new, and
+    Cluster.centroid is the true centroid of the members.
+    GeocodeClusters.location is GeocodeClusters.geocode.
+  - The hierarchical clustering tree as numbers: merge_distances(),
+    natural_distance(), join_distances() and linkage() on collections.
+  - Providers across a batch. batch_report(results, distance) summarises
+    each provider over many results, in one pass (so geocode_many() can be
+    passed straight in), as a BatchReport of frozen dataclasses: per
+    provider a ProviderReport (how often it was asked, answered, found no
+    match and failed, with rates; for its first choice, the median and
+    90th-percentile distance from the medoid of the first choices and how
+    often it was odd_one_out(), over queries with at least three
+    providers' first choices; its precision mix and mean confidence), and
+    per pair of providers a ProviderPair (median and 90th-percentile
+    distance between their first choices). Results built by hand without
+    asked contribute their candidates but no response counts.
+
+  Reverse geocoding
+  - ReverseGeocode gains consensus (the address worded most like all the
+    others, by token_sort_ratio, so neither the longest nor the shortest
+    address wins by containing or being contained in the rest; another
+    scorer through consensus_by()), similarities, similarity(scorer)
+    (mean pairwise token_sort_ratio by default),
+    displacements (metres from the query point to each answer) and
+    nearest. nearest passes over answers whose position is the query
+    point sent back: ArcGIS does this when the point falls on the address
+    it matches (its raw X, Y equal InputX, InputY) and sends no other
+    position for the address, so its 0 m would always win.
+  - dedupe() returns a ReverseGeocode, and extract() returns
+    (Candidate, score) pairs with float scores. extract() scores with
+    token_set_ratio by default, not WRatio, which gave any address
+    sharing one word ("Street") with the expectation the same 85.5;
+    its limit counts distinct addresses, as documented, and a processor
+    argument replaces (or, with None, skips) the lower-casing and
+    punctuation stripping. dedupe() scores with token_sort_ratio, not
+    token_set_ratio, and takes a scorer: token_set_ratio merged any
+    address into a longer one containing all its words, hiding how much
+    detail each provider gives.
+  - longest_common_substring() is replaced by common_tokens(): the words
+    every address contains after lower-casing and dropping punctuation, so
+    providers' formatting differences no longer cut the common part short.
+    Diacritics are kept, there and when comparing components: Taitā and
+    Taita are different words. (Only the lookup of region names in ISO
+    3166-2 folds them.)
+  - Empty ReverseGeocode methods return empty values rather than None; the
+    never-implemented longest_common_sequence, regex, parse and tag stubs
+    are removed.
+
+  Providers and the pool
+  - The default pool is built on demand instead of at import, and is now
+    Nominatim (with a user agent), ArcGIS and Photon. GoogleV3 is no
+    longer a default because it requires an API key.
+  - GeocoderPool: geopy instances passed in are used as-is (previously
+    they were re-created without their configuration); duplicate providers
+    are removed by name; fromfile() parses YAML or JSON without a caller;
+    geocode() and reverse() accept per-call keyword arguments; all geopy
+    service errors (not just timeouts) are skipped with a warning, or
+    raised with skip_errors=False.
+  - Who answered. Results record the providers asked (asked, in pool
+    order), those that returned at least one candidate (answered), those
+    that found nothing (no_match, a cached no match included) and those
+    that failed and were skipped (failed), with response_rate, the share
+    answered. Before, no match and a skipped failure both left no trace,
+    so a query one provider of five answered could score perfect
+    agreement. These describe the query as sent, so views (filters,
+    first_choices(), dedupe(), clusters' members) keep them unchanged,
+    while providers follows the view. A collection built by hand takes
+    them as keyword arguments, and has None without asked. to_geojson()
+    adds them as members of the FeatureCollection, and repr() shows them
+    when known. Equality still compares only the candidates, as it never
+    compared the query.
+  - Configuration values may refer to environment variables as ${NAME} or
+    ${NAME:-default}; an unset variable without a default raises
+    ConfigError when the pool is built.
+  - Named provider instances: a configuration block with a `geocoder`
+    field names the geopy class, and the block's key becomes the
+    provider's name in results; Geocoder.from_instance(name=...). Two
+    instances of one service (public and self-hosted Nominatim, several
+    Pelias servers) can share a pool.
+  - Rate limits and retries. Every provider's calls go through geopy's
+    RateLimiter. A `limits` configuration block (min_delay_seconds,
+    max_retries, error_wait_seconds) sets them per provider; the defaults
+    are no delay and two retries five seconds apart, and Nominatim
+    defaults to a one second delay per its usage policy. Geocoder.call()
+    replaces the private _action helper; Geocoder.service and
+    Geocoder.limits are new. PROVIDER_DEFAULTS is keyed by configuration
+    block (geocode, reverse, limits, cache) and merged into each Geocoder
+    at construction.
+  - Bulk geocoding. GeocoderPool.geocode_many() and reverse_many() yield
+    one result per query, in order, lazily, with one worker thread per
+    provider so that each provider runs at its own rate limit; identical
+    queries are sent once. limits.concurrency (Geocoder.concurrency, default
+    1) keeps more requests to a provider in flight; the rate limit still
+    spaces request starts.
+  - Cache. GeocoderPool(cache=path_or_Cache) keeps providers' answers in a
+    SQLite file (standard library only), keyed by provider name,
+    configuration, method, arguments and query; no match is cached,
+    failures are not; Cache(max_age=...) expires entries. A `cache`
+    setting per provider (full, point or off, with an optional max_age)
+    says what may be kept, and is part of the key. The defaults follow the
+    providers' terms: ArcGIS and MapBox off, GoogleV3 coordinates only for
+    30 days, HERE full for 30 days, everything else full. pool.close(),
+    or the pool as a context manager, closes a cache it opened from a
+    path; a Cache passed in is left to its owner. The command line closes
+    its pool, and no longer shows Python's resource warnings.
+
+  Tools
+  - Tests run without pycountry too (ERRORGEOPY_WITHOUT_PYCOUNTRY=1, also
+    in CI).
+  - A command line: `errorgeopy geocode` and `errorgeopy reverse` (or
+    `python -m errorgeopy`), queries from arguments, a CSV file or
+    standard input, out as text, GeoJSON, CSV per candidate or a summary
+    per query. --precision (exactly), --at-least, --at-most and
+    --confident narrow the candidates as the Python views do, and --first
+    then keeps each provider's best-ranked answer that is left. Text
+    output says how many of the providers asked answered and which found
+    no match or failed; the summary has asked, answered (a count),
+    no_match and failed columns.
+  - --flag METRIC<VALUE or METRIC>VALUE (also <=, >=), repeatable, writes
+    only the queries meeting any of the conditions, measured on the view
+    after the other filters: agreement, contradiction, entropy (cluster
+    entropy), radius (bounding radius, metres), response (response
+    rate), providers (how many have a candidate) and, for reverse
+    geocoding, similarity (how alike the addresses are). A measure
+    undefined for a query never meets a condition. The same conditions
+    are available in Python as errorgeopy.Condition (Condition.parse(text),
+    .met(result, distance)), with METRICS listing the measures. --format
+    report prints how each provider fared across the batch, with the
+    median distance between each pair's first choices, and --format
+    report-csv the same as one row per provider.
+  - explore() on results and on clusters, behind the `map` extra: a
+    folium map of the candidates coloured by provider or cluster, with
+    the medoid, bounding circle, convex hull, covariance ellipse (95%),
+    medoid circle (75%) and, as a layer switched off at first, each
+    provider's bounding box; hull=, circle=, ellipse=, medoid_circle= and
+    boxes= leave them out. For a reverse result it shows the query point
+    and its displacement to each answer. A bounding circle, ellipse or
+    medoid circle with a radius over 2,500 km (MAX_SHAPE_RADIUS) is listed
+    as too large to draw instead of being drawn distorted.
+  - docs/demo.py: an interactive local web demo (standard library server,
+    Leaflet map) of forward and reverse geocoding across providers, with
+    the same shapes, the clustering tree, and filters as in Python.
+  - docs/slides.py: a live slide deck about the library, served by the
+    demo's server, in which every example slide runs a default query (or
+    point, or batch with its batch_report and generated conclusions) that
+    the viewer can change.
+
 v1.0.1, 2017-04-11 -- Bug fixes; expanded test coverage.
+v1.0.0, 2016-10-30 -- Packaging.
+v0.0.4, 2016-09-09 -- Reverse geocoding; fuzzy string matching; longest common substring; tests.
