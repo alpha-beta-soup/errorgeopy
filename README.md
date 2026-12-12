@@ -623,6 +623,7 @@ For a vague query like "High Street, Lower Hutt" (there are several), a pool of 
 ```sh
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
+pre-commit install     # ruff lint and format on each commit
 pytest                 # offline tests, run in CI on every push
 pytest -m network      # tests against live providers, run weekly in CI
 ERRORGEOPY_WITHOUT_PYCOUNTRY=1 pytest  # as if the countries extra were not installed

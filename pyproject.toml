@@ -44,7 +44,7 @@ countries = ["pycountry>=22.1"]
 test = ["pytest>=7", "pytest-cov>=4", "errorgeopy[geopandas,map,countries]"]
 docs = ["sphinx>=7", "furo"]
 typing = ["mypy>=1.8", "types-PyYAML"]
-dev = ["errorgeopy[test,docs,typing]", "ruff", "build", "twine"]
+dev = ["errorgeopy[test,docs,typing]", "ruff", "pre-commit", "build", "twine"]
 
 [project.scripts]
 errorgeopy = "errorgeopy.cli:main"

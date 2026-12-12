@@ -1,0 +1,11 @@
+# Runs ruff's linter (with safe fixes) and formatter on staged Python files,
+# as CI's lint job does. Set up once with: pre-commit install
+# mypy is not run here, as it needs the project's environment; run it
+# yourself or leave it to CI.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
